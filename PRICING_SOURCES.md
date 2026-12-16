@@ -17,7 +17,8 @@
 
 | Model | API Model ID | Commercial Tier | Standard Input | Standard Output | Cache Read | 30m Cache Write | 12h Cache Write | Storage Fee |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| GPT-6.3 Astra | `gpt-6.3-astra` | Flagship | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $0.00 |
+| GPT-6.3 Astra (≤272k input) | `gpt-6.3-astra` | Flagship | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $0.00 |
+| GPT-6.3 Astra (>272k input) | `gpt-6.3-astra` | Flagship | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 | $0.00 |
 | GPT-6.2 Sol | `gpt-6.2-sol` | Balanced | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $0.00 |
 | GPT-6.1 Terra | `gpt-6.1-terra` | Efficient | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $0.00 |
 | GPT-6 Luna | `gpt-6-luna` | Economy | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.00 |
@@ -26,11 +27,13 @@
 
 | Model | Batch Input | Batch Output | Batch Cache Read | Batch 30m Write | Batch 12h Write |
 |---|---:|---:|---:|---:|---:|
-| GPT-6.3 Astra | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 |
+| GPT-6.3 Astra (≤272k input) | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 |
+| GPT-6.3 Astra (>272k input) | $8.00 | $30.00 | $0.40 | Unverified (`null`) | Unverified (`null`) |
 | GPT-6.2 Sol | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 |
 | GPT-6.1 Terra | $0.50 | $2.50 | $0.025 | $0.625 | $1.25 |
 | GPT-6 Luna | $0.05 | $0.25 | $0.005 | $0.0625 | $0.125 |
 
+- **Long-Context Threshold (GPT-6.3 Astra):** Crossing `272,000` input tokens (`272,001–1,050,000`, `inclusive_upper_bound`) scales the entire request to long-context rates (`$16.00` input / `$60.00` output / `$0.80` cache read / `$20.00` 30m write / `$40.00` 12h write; batch `$8.00` input / `$30.00` output / `$0.40` cache read; >272k batch cache-write rates remain unverified `null`).
 - **Caching Rules:** Automatic prefix caching; minimum 1,024 tokens (excluding hidden OpenAI system tokens), aligned in 128-token blocks. Cache-write rates are **replacement rates**, not surcharges on top of standard input.
 - **Off-Peak Pricing:** Unsupported.
 
@@ -61,7 +64,8 @@
 | Claude Haiku 5.5 (≤100k) | $0.05 | $0.25 | $0.005 | $0.0625 | $0.10 |
 | Claude Haiku 5.5 (>100k) | $0.25 | $1.25 | $0.025 | $0.3125 | $0.50 |
 
-- **Long-Context Threshold (Haiku 5.5):** Exactly `100,000` total input tokens (including cached, cache-written, and ordinary input tokens) remain in the lower tier (`inclusive_upper_bound`). `100,001+` total input tokens move to the higher tier.
+- **Long-Context Threshold (Haiku 5.5):** Exactly `100,000` total input tokens (including cached, cache-written, and ordinary input tokens) remain in the lower tier (`inclusive_upper_bound`). `100,001–1,000,000` total input tokens move to the higher tier.
+- **Caching Minimum:** Current-generation Claude 5.2/5.5 models require a **512-token** minimum cacheable prefix (tool definitions, system prompt, and preceding messages up to `cache_control`).
 - **Batch + Cache Rule:** Anthropic documents that Message Batches (50% off standard prices) combine with Prompt Caching. Combined cache read/write batch rates above are arithmetically derived using this documented 50% rule.
 - **Off-Peak Pricing:** Unsupported.
 
@@ -94,6 +98,7 @@
 |---|---|---|---|---|---|---|---|---|---|
 | Gemini 3.5 Flash-Lite | `gemini-3.5-flash-lite` | Economy | $0.30 | $2.50 | $0.03 | $1.00 / 1M tokens / hr | $0.15 | $1.25 | $0.015 |
 
+- **Minimum Cacheable Prefix:** Both Gemini 4 and Gemini 3.5 Flash-Lite require a **4,096-token** minimum prefix for caching.
 - **Important Distinction:** Gemini 4's January 12, 2027 1.25x cache-write rule does **not** apply to Gemini 3.5 Flash-Lite. Gemini 3.5 Flash-Lite uses explicit cache storage billed separately at `$1.00` per million cached tokens per hour.
 - **Off-Peak Pricing:** Unsupported.
 
@@ -149,13 +154,13 @@
   - Pricing: https://www.together.ai/pricing
 - **Effective Dates:** `2026-12-15` to open-ended (`null`)
 
-| Model | Developer | API Model ID | Commercial Tier | Standard Input | Standard Output | Cache Read | Cache Write / Storage | Batch Discount |
+| Model | Developer | API Model ID | Commercial Tier | Standard Input | Standard Output | Cache Read | Cache Write / Storage | Batch Execution (No Discount) |
 |---|---|---|---|---:|---:|---:|---|---|
-| GLM-5.3 | Z.ai | `zai-org/GLM-5.3` | Flagship | $1.26 | $3.96 | $0.234 | Unverified (`null`) | Not eligible (`discountAvailable: false`) |
-| Muse Glimmer 30B | Meta | `meta-models/Muse-Glimmer-30B` | Balanced | $0.35 | $1.50 | $0.04 | Unverified (`null`) | Not eligible (`discountAvailable: false`) |
-| Qwen3.5 9B | Alibaba / Qwen | `Qwen/Qwen3.5-9B` | Economy | $0.17 | $0.25 | Unverified (`null`) | Unverified (`null`) | Not eligible (`discountAvailable: false`) |
+| GLM-5.3 | Z.ai | `zai-org/GLM-5.3` | Flagship | $1.26 | $3.96 | $0.234 | Unverified (`null`) | $1.26 in / $3.96 out (`discountAvailable: false`) |
+| Muse Glimmer 30B | Meta | `meta-models/Muse-Glimmer-30B` | Balanced | $0.35 | $1.50 | $0.04 | Unverified (`null`) | $0.35 in / $1.50 out (`discountAvailable: false`) |
+| Qwen3.5 9B | Alibaba / Qwen | `Qwen/Qwen3.5-9B` | Economy | $0.17 | $0.25 | Unverified (`null`) | Unverified (`null`) | $0.17 in / $0.25 out (`discountAvailable: false`) |
 
-- **Batch Availability vs. Batch Discount:** Together AI provides a Batch API, but these three models are **not** on the published batch-discount list. A universal 50% batch discount is **not** applied.
+- **Batch Availability vs. Batch Discount:** Together AI provides a Batch API, and models not on the published batch-discount list execute at **standard serverless rates** (`discountAvailable: false`). A universal 50% batch discount is **not** applied.
 - **Off-Peak Pricing:** Unsupported.
 
 ---

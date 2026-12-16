@@ -41,7 +41,7 @@ function createAnthropicCachePricing(
       "1h": write1h,
     },
     storagePerMillionTokensPerHour: 0,
-    minimumCacheableTokens: 1024,
+    minimumCacheableTokens: 512,
     blockSizeTokens: null,
     supportedTtlValues: ["5m", "1h"],
     eligibleServiceTiers: ["standard", "batch"],
@@ -528,7 +528,7 @@ export const ANTHROPIC_MODELS: ModelRecord[] = [
           {
             tierId: "haiku-long-context",
             minimumInputTokens: 100_001,
-            maximumInputTokens: null,
+            maximumInputTokens: 1_000_000,
             boundaryInterpretation: "inclusive_upper_bound",
             standardPricing: {
               inputPerMillion: 0.5,

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  evaluateEligibility,
   getEligibleModels,
+  getEligibleModelsForCriteria,
   getModelById,
   getModelsByTask,
   getQualityEvidence,
+  isReliableForCacheSavings,
 } from "@/lib/models";
 import type { TaskType, UserQualityRequirement } from "@/types";
 
@@ -79,5 +82,41 @@ describe("Task-Specific Quality Classification", () => {
         expect(evidence?.rationale.trim().length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("33. enforces context capacity, output capacity, tool calling, and reliable cache savings in eligibility checks", () => {
+    // 500k input tokens excludes 256k Mistral Small 4 and 131k Muse Glimmer 30B
+    const largeCtx = getEligibleModelsForCriteria({
+      taskType: "summarization",
+      qualityRequirement: "good_enough",
+      reportDate: "2026-12-15",
+      requiredInputTokens: 500_000,
+    }).map((m) => m.id);
+    expect(largeCtx).not.toContain("mistral-small-4");
+    expect(largeCtx).not.toContain("muse-glimmer-30b");
+    expect(largeCtx).toContain("claude-sonnet-5-5");
+
+    // Reliable cache savings excludes GLM-5.3 (unverified write mode) and Mistral Small 4 (unverified read rate)
+    const glm = getModelById("glm-5.3")!;
+    expect(isReliableForCacheSavings(glm.pricingVersions[0].cachePricing)).toBe(false);
+
+    const glmCheck = evaluateEligibility("glm-5.3", {
+      taskType: "code_generation",
+      qualityRequirement: "must_stay_frontier",
+      reportDate: "2026-12-15",
+      requireReliableCacheSavings: true,
+    });
+    expect(glmCheck.eligible).toBe(false);
+
+    // Output token check excludes models with unverified maxOutputTokens when explicit ceiling requested
+    const outputCheck = evaluateEligibility("gpt-6.3-astra", {
+      taskType: "code_generation",
+      qualityRequirement: "must_stay_frontier",
+      reportDate: "2026-12-15",
+      requiredOutputTokens: 100_000,
+      requireToolCalling: true,
+      requireStructuredOutputs: true,
+    });
+    expect(outputCheck.eligible).toBe(true);
   });
 });

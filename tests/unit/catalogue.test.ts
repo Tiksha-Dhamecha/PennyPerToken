@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkCatalogueIntegrity,
   getAllModels,
   getAllProviders,
   getModelById,
+  getModelCapabilities,
   getModelsByProvider,
   getPricingSources,
   resolveModelAlias,
+  toLegacyModelSpecification,
+  validateCatalogueIntegrity,
 } from "@/lib/models";
 import type { ProviderId } from "@/types";
 
@@ -128,5 +132,40 @@ describe("Model Catalogue", () => {
 
     const astra = getModelById("gpt-6.3-astra");
     expect(astra?.pricingVersions[0].cachePricing.storagePerMillionTokensPerHour).toBe(0);
+  });
+
+  it("11. enforces catalogue immutability across returned copies", () => {
+    const astra = getModelById("gpt-6.3-astra")!;
+    astra.displayName = "Mutated Name";
+    astra.pricingVersions[0].standardPricing.inputPerMillion = 999;
+
+    const caps = getModelCapabilities("gpt-6.3-astra")!;
+    caps.toolCalling = "unsupported";
+
+    const freshAstra = getModelById("gpt-6.3-astra")!;
+    expect(freshAstra.displayName).toBe("GPT-6.3 Astra");
+    expect(freshAstra.pricingVersions[0].standardPricing.inputPerMillion).toBe(8.0);
+    expect(freshAstra.capabilities.toolCalling).toBe("supported");
+  });
+
+  it("12. passes integrity validation and detects duplicate IDs and alias collisions", () => {
+    expect(checkCatalogueIntegrity()).toEqual({ valid: true, errors: [] });
+
+    const astra = getModelById("gpt-6.3-astra")!;
+    const sol = getModelById("gpt-6.2-sol")!;
+    const colliding = {
+      ...sol,
+      aliases: [...sol.aliases, "astra"],
+    };
+
+    const result = validateCatalogueIntegrity([astra, colliding]);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes("astra"))).toBe(true);
+  });
+
+  it("13. maps rag_qa to rag-qa rather than classification in legacy conversion", () => {
+    const legacy = toLegacyModelSpecification(getModelById("gpt-6.3-astra")!);
+    expect(legacy?.supportedTasks).toContain("rag-qa");
+    expect(legacy?.supportedTasks).not.toContain("classification");
   });
 });

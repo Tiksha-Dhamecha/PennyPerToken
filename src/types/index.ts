@@ -14,6 +14,7 @@ export type WorkloadTaskType =
   | "extraction"
   | "code-generation"
   | "classification"
+  | "rag-qa"
   | "reasoning";
 
 export interface WorkloadProfile {

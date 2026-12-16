@@ -168,15 +168,19 @@ describe("Pricing Intelligence & Versioned Resolution", () => {
   });
 
   it.each(["glm-5.3", "muse-glimmer-30b", "qwen3.5-9b"])(
-    "23. does not apply unsupported batch discounts to Together AI model %s",
+    "23. does not apply unsupported batch discounts to Together AI model %s (uses standard rates)",
     (modelId) => {
       expect(supportsBatchProcessing(modelId, BASE_DATE)).toBe(true);
       expect(supportsBatchDiscount(modelId, BASE_DATE)).toBe(false);
       const res = getApplicablePricing(modelId, BASE_DATE);
       expect(res.ok).toBe(true);
       if (res.ok) {
-        expect(res.value.batchPricing.inputPerMillion).toBeNull();
-        expect(res.value.batchPricing.outputPerMillion).toBeNull();
+        expect(res.value.batchPricing.inputPerMillion).toBe(
+          res.value.standardPricing.inputPerMillion
+        );
+        expect(res.value.batchPricing.outputPerMillion).toBe(
+          res.value.standardPricing.outputPerMillion
+        );
       }
     }
   );
@@ -266,6 +270,141 @@ describe("Pricing Intelligence & Versioned Resolution", () => {
     expect(beforeHistory.ok).toBe(false);
     if (!beforeHistory.ok) {
       expect(beforeHistory.error.code).toBe("NO_APPLICABLE_PRICING");
+    }
+  });
+
+  it("28. resolves GPT-6.3 Astra long-context pricing at >272,000 input tokens", () => {
+    const shortRes = getApplicablePricing("gpt-6.3-astra", BASE_DATE, 272_000);
+    const longRes = getApplicablePricing("gpt-6.3-astra", BASE_DATE, 272_001);
+
+    expect(shortRes.ok && longRes.ok).toBe(true);
+    if (shortRes.ok && longRes.ok) {
+      expect(shortRes.value.effectivePricing).toEqual({
+        inputPerMillion: 8.0,
+        outputPerMillion: 40.0,
+      });
+      expect(longRes.value.effectivePricing).toEqual({
+        inputPerMillion: 16.0,
+        outputPerMillion: 60.0,
+      });
+      expect(longRes.value.effectiveCacheReadPerMillion).toBe(0.8);
+      expect(longRes.value.effectiveCacheWritePerMillionByTtl["30m"]).toBe(20.0);
+      expect(longRes.value.effectiveCacheWritePerMillionByTtl["12h"]).toBe(40.0);
+    }
+
+    const longBatchRes = getApplicablePricing(
+      "gpt-6.3-astra",
+      BASE_DATE,
+      272_001,
+      "batch"
+    );
+    expect(longBatchRes.ok).toBe(true);
+    if (longBatchRes.ok) {
+      expect(longBatchRes.value.effectivePricing).toEqual({
+        inputPerMillion: 8.0,
+        outputPerMillion: 30.0,
+      });
+      expect(longBatchRes.value.effectiveCacheReadPerMillion).toBe(0.4);
+      expect(longBatchRes.value.effectiveCacheWritePerMillionByTtl["30m"]).toBeNull();
+    }
+  });
+
+  it("29. resolves batch and off_peak service tiers consistently without double-discounting", () => {
+    const openaiBatch = getApplicablePricing("gpt-6.2-sol", BASE_DATE, 10_000, "batch");
+    expect(openaiBatch.ok).toBe(true);
+    if (openaiBatch.ok) {
+      expect(openaiBatch.value.effectivePricing).toEqual({
+        inputPerMillion: 1.0,
+        outputPerMillion: 5.0,
+      });
+      expect(openaiBatch.value.effectiveCacheReadPerMillion).toBe(0.05);
+    }
+
+    const togetherBatch = getApplicablePricing("glm-5.3", BASE_DATE, 10_000, "batch");
+    expect(togetherBatch.ok).toBe(true);
+    if (togetherBatch.ok) {
+      expect(togetherBatch.value.batchPricing.discountAvailable).toBe(false);
+      expect(togetherBatch.value.effectivePricing).toEqual({
+        inputPerMillion: 1.26,
+        outputPerMillion: 3.96,
+      });
+    }
+
+    const deepseekOffPeak = getApplicablePricing(
+      "deepseek-v4-pro",
+      BASE_DATE,
+      10_000,
+      "off_peak"
+    );
+    expect(deepseekOffPeak.ok).toBe(true);
+    if (deepseekOffPeak.ok) {
+      expect(deepseekOffPeak.value.effectivePricing).toEqual({
+        inputPerMillion: 0.66,
+        outputPerMillion: 1.98,
+      });
+      expect(deepseekOffPeak.value.effectiveCacheReadPerMillion).toBe(0.022);
+    }
+
+    const unsupportedOffPeak = getApplicablePricing(
+      "gpt-6.3-astra",
+      BASE_DATE,
+      10_000,
+      "off_peak"
+    );
+    expect(unsupportedOffPeak.ok).toBe(false);
+    if (!unsupportedOffPeak.ok) {
+      expect(unsupportedOffPeak.error.code).toBe("UNSUPPORTED_SERVICE_TIER");
+    }
+  });
+
+  it.each(["2026-02-30", "2026-13-01", "not-a-date", ""])(
+    "30. rejects invalid report date %s",
+    (badDate) => {
+      const res = getApplicablePricing("gpt-6.3-astra", badDate);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe("INVALID_REPORT_DATE");
+      }
+    }
+  );
+
+  it("31. rejects unsupported context sizes and overlapping context tiers", () => {
+    const oversized = getApplicablePricing("mistral-small-4", BASE_DATE, 300_000);
+    expect(oversized.ok).toBe(false);
+    if (!oversized.ok) {
+      expect(oversized.error.code).toBe("INVALID_TOKEN_COUNT");
+    }
+
+    const baseModel = getModelById("claude-haiku-5-5")!;
+    const overlappingContextModel: ModelRecord = {
+      ...baseModel,
+      id: "overlap-ctx-model",
+      aliases: [],
+      pricingVersions: [
+        {
+          ...baseModel.pricingVersions[0],
+          modelId: "overlap-ctx-model",
+          contextPricingTiers: [
+            baseModel.pricingVersions[0].contextPricingTiers[0],
+            {
+              ...baseModel.pricingVersions[0].contextPricingTiers[1],
+              minimumInputTokens: 50_000,
+            },
+          ],
+        },
+      ],
+    };
+
+    const overlapRes = getApplicablePricing(
+      "overlap-ctx-model",
+      BASE_DATE,
+      75_000,
+      "standard",
+      [...getAllModels(), overlappingContextModel]
+    );
+    expect(overlapRes.ok).toBe(false);
+    if (!overlapRes.ok) {
+      expect(overlapRes.error.code).toBe("OVERLAPPING_CONTEXT_TIERS");
     }
   });
 });

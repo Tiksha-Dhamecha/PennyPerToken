@@ -7,6 +7,7 @@
 export type ServiceTier =
   | "standard"
   | "batch"
+  | "off_peak"
   | "flex"
   | "fast"
   | "promotional";
@@ -138,7 +139,9 @@ export interface PricingVersion {
 export type PricingErrorCode =
   | "UNKNOWN_MODEL"
   | "NO_APPLICABLE_PRICING"
+  | "UNSUPPORTED_SERVICE_TIER"
   | "OVERLAPPING_PRICING_VERSIONS"
+  | "OVERLAPPING_CONTEXT_TIERS"
   | "INVALID_REPORT_DATE"
   | "INVALID_TOKEN_COUNT";
 

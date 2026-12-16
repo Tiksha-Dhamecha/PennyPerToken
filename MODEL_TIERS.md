@@ -33,6 +33,12 @@ A model is eligible for automatic recommendation on `(taskType, qualityRequireme
    - `must_stay_frontier` → `qualityTier >= 3`
    - `good_enough` → `qualityTier >= 2`
    - `cheapest_that_works` → `qualityTier >= 1`
+5. When full `EligibilityCriteria` is evaluated (`evaluateEligibility()` / `getEligibleModelsForCriteria()`):
+   - `requiredInputTokens <= model.contextWindow`
+   - `requiredOutputTokens <= model.maxOutputTokens` (models with `null` / unverified `maxOutputTokens` are excluded when a specific `requiredOutputTokens` limit is requested)
+   - `requireToolCalling` / `requireStructuredOutputs` capabilities are `"supported"`
+   - Applicable pricing resolves cleanly for the requested `reportDate` and `serviceTier`
+   - When `requireReliableCacheSavings` is enabled, `isReliableForCacheSavings()` requires `supportStatus === "supported"`, non-null `cacheReadPerMillion`, known `writePricingMode`, and known `mechanism` (distinguishing basic caching support from reliable savings estimation).
 
 ---
 

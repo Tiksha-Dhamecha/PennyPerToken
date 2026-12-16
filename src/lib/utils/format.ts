@@ -1,9 +1,10 @@
 /**
  * Formats a USD amount with consistent precision for developer cost views.
+ * Invalid financial values (NaN, Infinity) never render as zero-cost ($0.00).
  */
 export function formatCurrency(amountUsd: number, decimals = 2): string {
   if (!Number.isFinite(amountUsd)) {
-    return "$0.00";
+    return "N/A";
   }
 
   return new Intl.NumberFormat("en-US", {

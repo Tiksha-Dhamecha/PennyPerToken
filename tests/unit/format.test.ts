@@ -6,10 +6,12 @@ import {
 } from "@/lib/utils/format";
 
 describe("format utilities", () => {
-  it("formats USD currency with default and custom decimals", () => {
+  it("formats USD currency with default and custom decimals and rejects non-finite values", () => {
     expect(formatCurrency(1234.5)).toBe("$1,234.50");
     expect(formatCurrency(0.0042, 4)).toBe("$0.0042");
-    expect(formatCurrency(Number.NaN)).toBe("$0.00");
+    expect(formatCurrency(Number.NaN)).toBe("N/A");
+    expect(formatCurrency(Number.POSITIVE_INFINITY)).toBe("N/A");
+    expect(formatCurrency(Number.NEGATIVE_INFINITY)).toBe("N/A");
   });
 
   it("formats whole numbers with grouping separators", () => {

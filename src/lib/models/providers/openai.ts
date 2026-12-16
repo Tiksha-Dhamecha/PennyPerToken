@@ -1,6 +1,7 @@
 import type {
   BatchPricing,
   CachePricing,
+  ContextPricingTier,
   ModelRecord,
   OffPeakPricing,
   PricingVersion,
@@ -60,8 +61,8 @@ function createOpenAiBatchPricing(
   input: number,
   output: number,
   cacheRead: number,
-  write30m: number,
-  write12h: number
+  write30m: number | null,
+  write12h: number | null
 ): BatchPricing {
   return {
     supportStatus: "supported",
@@ -89,8 +90,9 @@ function createOpenAiPricingVersion(params: {
   batchInput: number;
   batchOutput: number;
   batchCacheRead: number;
-  batchWrite30m: number;
-  batchWrite12h: number;
+  batchWrite30m: number | null;
+  batchWrite12h: number | null;
+  contextPricingTiers?: ContextPricingTier[];
 }): PricingVersion {
   return {
     pricingVersionId: `${params.modelId}-standard-2026-12-15`,
@@ -104,7 +106,7 @@ function createOpenAiPricingVersion(params: {
     sourceUrls: OPENAI_SOURCES,
     serviceTier: "standard",
     regionalPricingConditions: null,
-    contextPricingTiers: [],
+    contextPricingTiers: params.contextPricingTiers ?? [],
     standardPricing: {
       inputPerMillion: params.input,
       outputPerMillion: params.output,
@@ -224,6 +226,32 @@ export const OPENAI_MODELS: ModelRecord[] = [
         batchCacheRead: 0.2,
         batchWrite30m: 5.0,
         batchWrite12h: 10.0,
+        contextPricingTiers: [
+          {
+            tierId: "astra-short-context",
+            minimumInputTokens: 0,
+            maximumInputTokens: 272_000,
+            boundaryInterpretation: "inclusive_upper_bound",
+            standardPricing: {
+              inputPerMillion: 8.0,
+              outputPerMillion: 40.0,
+            },
+            cachePricing: createOpenAiCachePricing(0.4, 10.0, 20.0),
+            batchPricing: createOpenAiBatchPricing(4.0, 20.0, 0.2, 5.0, 10.0),
+          },
+          {
+            tierId: "astra-long-context",
+            minimumInputTokens: 272_001,
+            maximumInputTokens: 1_050_000,
+            boundaryInterpretation: "inclusive_upper_bound",
+            standardPricing: {
+              inputPerMillion: 16.0,
+              outputPerMillion: 60.0,
+            },
+            cachePricing: createOpenAiCachePricing(0.8, 20.0, 40.0),
+            batchPricing: createOpenAiBatchPricing(8.0, 30.0, 0.4, null, null),
+          },
+        ],
       }),
     ],
     officialModelUrl: OPENAI_MODELS_URL,

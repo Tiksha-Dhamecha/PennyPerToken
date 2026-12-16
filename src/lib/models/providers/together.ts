@@ -29,19 +29,26 @@ const UNSUPPORTED_OFF_PEAK: OffPeakPricing = {
 
 /**
  * Together AI offers a Batch API, but these three models are NOT on the
- * published batch-discount list. Batch availability != batch discount.
+ * published batch-discount list; batch execution is billed at standard serverless rates.
  */
-const TOGETHER_NON_DISCOUNTED_BATCH: BatchPricing = {
-  supportStatus: "supported",
-  discountAvailable: false,
-  inputPerMillion: null,
-  outputPerMillion: null,
-  cacheReadPerMillion: null,
-  cacheWritePerMillionByTtl: {},
-  cacheStorageRules: null,
-  completionWindow: "24h",
-  sourceReferences: [TOGETHER_BATCH_URL, TOGETHER_PRICING_URL],
-};
+function createTogetherStandardBatchPricing(
+  input: number,
+  output: number,
+  cacheRead: number | null
+): BatchPricing {
+  return {
+    supportStatus: "supported",
+    discountAvailable: false,
+    inputPerMillion: input,
+    outputPerMillion: output,
+    cacheReadPerMillion: cacheRead,
+    cacheWritePerMillionByTtl: {},
+    cacheStorageRules:
+      "Batch jobs for non-discounted models run at standard serverless rates.",
+    completionWindow: "24h",
+    sourceReferences: [TOGETHER_BATCH_URL, TOGETHER_PRICING_URL],
+  };
+}
 
 export const TOGETHER_MODELS: ModelRecord[] = [
   {
@@ -141,7 +148,7 @@ export const TOGETHER_MODELS: ModelRecord[] = [
           inputPerMillion: 1.26,
           outputPerMillion: 3.96,
         },
-        batchPricing: TOGETHER_NON_DISCOUNTED_BATCH,
+        batchPricing: createTogetherStandardBatchPricing(1.26, 3.96, 0.234),
         offPeakPricing: UNSUPPORTED_OFF_PEAK,
         cachePricing: {
           mechanism: "unknown",
@@ -269,7 +276,7 @@ export const TOGETHER_MODELS: ModelRecord[] = [
           inputPerMillion: 0.35,
           outputPerMillion: 1.5,
         },
-        batchPricing: TOGETHER_NON_DISCOUNTED_BATCH,
+        batchPricing: createTogetherStandardBatchPricing(0.35, 1.5, 0.04),
         offPeakPricing: UNSUPPORTED_OFF_PEAK,
         cachePricing: {
           mechanism: "unknown",
@@ -397,7 +404,7 @@ export const TOGETHER_MODELS: ModelRecord[] = [
           inputPerMillion: 0.17,
           outputPerMillion: 0.25,
         },
-        batchPricing: TOGETHER_NON_DISCOUNTED_BATCH,
+        batchPricing: createTogetherStandardBatchPricing(0.17, 0.25, null),
         offPeakPricing: UNSUPPORTED_OFF_PEAK,
         cachePricing: {
           mechanism: "unknown",
