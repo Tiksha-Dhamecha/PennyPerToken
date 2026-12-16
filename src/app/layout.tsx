@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "PennyPerToken — Smarter models. Lower costs.",
+    default: "PennyPerToken — Every token counts.",
     template: "%s | PennyPerToken",
   },
   description:

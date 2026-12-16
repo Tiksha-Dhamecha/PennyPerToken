@@ -23,8 +23,8 @@ export function HeroSection() {
 
           <div className="space-y-4">
             <h1 className="text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
-              Smarter models.{" "}
-              <span className="text-primary">Lower costs.</span>
+              Every token{" "}
+              <span className="text-primary">counts.</span>
             </h1>
             <p className="max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
               PennyPerToken helps engineering teams analyze LLM API spend,

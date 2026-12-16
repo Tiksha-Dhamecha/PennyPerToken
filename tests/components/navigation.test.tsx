@@ -31,7 +31,7 @@ describe("SiteFooter", () => {
   it("renders tagline and footer links", () => {
     render(<SiteFooter />);
 
-    expect(screen.getByText("Smarter models. Lower costs.")).toBeInTheDocument();
+    expect(screen.getByText("Every token counts.")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Workload Calculator" })
     ).toHaveAttribute("href", "/calculator");

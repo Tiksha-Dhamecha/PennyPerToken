@@ -1,7 +1,12 @@
 /**
  * Shared domain types for PennyPerToken.
- * Business logic and data providers in later phases implement these contracts.
+ * Phase 1 contracts are preserved alongside Phase 2 strongly typed catalogue,
+ * pricing intelligence, and workload extensions.
  */
+
+export * from "./models";
+export * from "./pricing";
+export * from "./workload";
 
 export type WorkloadTaskType =
   | "chat"
