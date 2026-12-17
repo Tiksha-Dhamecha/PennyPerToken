@@ -2,6 +2,7 @@ import { getApplicablePricing, isReliableForCacheSavings } from "@/lib/models";
 import type {
   CalculationTrace,
   ModelRecord,
+  OptimizationContributionStep,
   OptimizationScenarioResult,
   ServiceTier,
 } from "@/types";
@@ -11,14 +12,37 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
-import { computeTrafficSegment, resolveCachedPrefixTokens } from "./baseline";
+import { computeTrafficSegment } from "./baseline";
+import { resolveCacheAssumptions } from "./cache-assumptions";
 import type { ValidatedWorkload } from "./validation";
+
+export function buildSingleStepContribution(
+  strategyName: string,
+  originalMonthlyCostUsd: number,
+  optimizedMonthlyCostUsd: number
+): OptimizationContributionStep[] {
+  const savings = originalMonthlyCostUsd - optimizedMonthlyCostUsd;
+  return [
+    {
+      stepOrder: 1,
+      strategyName,
+      costBeforeUsd: originalMonthlyCostUsd,
+      costAfterUsd: optimizedMonthlyCostUsd,
+      incrementalSavingsUsd: savings,
+      incrementalSavingsPercent: calculateSavingsPercent(
+        originalMonthlyCostUsd,
+        savings
+      ),
+    },
+  ];
+}
 
 export function buildUnavailableScenario(params: {
   scenarioId: string;
   strategyType: OptimizationScenarioResult["strategyType"];
   strategiesUsed: string[];
   targetModel: ModelRecord;
+  routedEasyModelId?: string;
   originalMonthlyCostUsd: number;
   reason: string;
   status?: OptimizationScenarioResult["eligibilityStatus"];
@@ -31,12 +55,14 @@ export function buildUnavailableScenario(params: {
     targetModelId: params.targetModel.id,
     targetDisplayName: params.targetModel.displayName,
     targetProvider: params.targetModel.provider,
+    routedEasyModelId: params.routedEasyModelId,
     eligibilityStatus: params.status ?? "unavailable",
     originalMonthlyCostUsd: params.originalMonthlyCostUsd,
     optimizedMonthlyCostUsd: params.originalMonthlyCostUsd,
     monthlySavingsUsd: 0,
     annualizedSavingsUsd: 0,
     savingsPercent: 0,
+    contributionBreakdown: [],
     evidenceStatus: "conservative_judgment",
     assessmentConfidence: "low",
     assumptions: params.assumptions ?? [],
@@ -57,6 +83,8 @@ export function evaluateCachingScenario(params: {
   strategyType?: OptimizationScenarioResult["strategyType"];
   strategiesUsed?: string[];
   scenarioIdPrefix?: string;
+  stepBeforeCostUsd?: number;
+  priorSteps?: OptimizationContributionStep[];
 }): OptimizationScenarioResult {
   const { validated, targetModel, originalMonthlyCostUsd } = params;
   const { input, perRequestInputTokensForTier } = validated;
@@ -64,24 +92,12 @@ export function evaluateCachingScenario(params: {
   const strategiesUsed = params.strategiesUsed ?? ["Prompt Caching"];
   const scenarioId = `${params.scenarioIdPrefix ?? "caching"}-${targetModel.id}`;
 
-  const prefixTokens = resolveCachedPrefixTokens(input);
-  if (prefixTokens <= 0) {
-    return buildUnavailableScenario({
-      scenarioId,
-      strategyType,
-      strategiesUsed,
-      targetModel,
-      originalMonthlyCostUsd,
-      status: "ineligible",
-      reason: "Workload has no repeated input prefix (repeatedInputPrefixPercent and cachedPrefixTokens are 0).",
-    });
-  }
-
   const pricingRes = getApplicablePricing(
     targetModel.id,
     input.reportPricingDate,
     perRequestInputTokensForTier,
-    "standard"
+    "standard",
+    [targetModel]
   );
   if (!pricingRes.ok) {
     return buildUnavailableScenario({
@@ -95,6 +111,23 @@ export function evaluateCachingScenario(params: {
   }
 
   const cachePricing = pricingRes.value.cachePricing;
+  const rawPrefixTokens =
+    input.cachedPrefixTokens ??
+    input.avgInputTokens * percentToFraction(input.repeatedInputPrefixPercent ?? 0);
+
+  if (rawPrefixTokens <= 0) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: "ineligible",
+      reason:
+        "Workload has no repeated input prefix (repeatedInputPrefixPercent and cachedPrefixTokens are 0).",
+    });
+  }
+
   if (cachePricing.supportStatus !== "supported") {
     return buildUnavailableScenario({
       scenarioId,
@@ -123,7 +156,7 @@ export function evaluateCachingScenario(params: {
   }
 
   const minTokens = cachePricing.minimumCacheableTokens ?? 0;
-  if (prefixTokens < minTokens) {
+  if (rawPrefixTokens < minTokens) {
     return buildUnavailableScenario({
       scenarioId,
       strategyType,
@@ -131,33 +164,27 @@ export function evaluateCachingScenario(params: {
       targetModel,
       originalMonthlyCostUsd,
       status: "ineligible",
-      reason: `Repeated prefix (${prefixTokens} tokens) is below minimum cacheable threshold (${minTokens} tokens) for "${targetModel.id}".`,
+      reason: `Repeated prefix (${rawPrefixTokens} tokens) is below minimum cacheable threshold (${minTokens} tokens) for "${targetModel.id}".`,
     });
   }
 
-  if (input.cacheHitRatePercent === undefined) {
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing,
+    cacheUsageFraction: 1,
+  });
+
+  if (!cacheResolved.ok) {
     return buildUnavailableScenario({
       scenarioId,
       strategyType,
       strategiesUsed,
       targetModel,
       originalMonthlyCostUsd,
-      status: "conditional",
-      reason:
-        "cacheHitRatePercent is required to estimate prompt caching savings (repeated prefix alone does not guarantee cache hits).",
-      assumptions: [
-        "Provide cacheHitRatePercent (0-100) and cacheWriteRatePercent (or cacheRefreshesPerMonth) for a verified caching estimate.",
-      ],
+      status: cacheResolved.status,
+      reason: cacheResolved.reason,
     });
   }
-
-  const hitFrac = percentToFraction(input.cacheHitRatePercent);
-  const writeFrac =
-    input.cacheWriteRatePercent !== undefined
-      ? percentToFraction(input.cacheWriteRatePercent)
-      : input.cacheRefreshesPerMonth !== undefined && input.monthlyRequests > 0
-        ? Math.min(1, input.cacheRefreshesPerMonth / input.monthlyRequests)
-        : 0;
 
   const existingBatchFrac = percentToFraction(
     input.existingBatchUsagePercent ?? 0
@@ -207,10 +234,9 @@ export function evaluateCachingScenario(params: {
     });
   }
 
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
   const traces: CalculationTrace[] = [];
-  const assumptions: string[] = [
-    `Assumed ${input.cacheHitRatePercent}% cache hit rate on ${prefixTokens} repeated prefix tokens.`,
-  ];
+  const assumptions: string[] = [...cacheResolved.assumptions];
   if (cachePricing.mechanism === "shared_prefix_key") {
     assumptions.push(
       "Mistral shared-prefix cache hits via prompt_cache_key are best-effort and not guaranteed."
@@ -222,7 +248,11 @@ export function evaluateCachingScenario(params: {
     );
   }
 
+  let storageBilled = false;
   for (const seg of segments) {
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model: targetModel,
@@ -233,11 +263,12 @@ export function evaluateCachingScenario(params: {
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: seg.cacheFrac,
-      cachedPrefixTokensPerRequest: prefixTokens,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
 
@@ -251,6 +282,9 @@ export function evaluateCachingScenario(params: {
         status: "unavailable",
         reason: segRes.missingRequirements.join("; "),
       });
+    }
+    if (seg.cacheFrac > 0) {
+      storageBilled = true;
     }
     traces.push(segRes.trace);
   }
@@ -277,6 +311,7 @@ export function evaluateCachingScenario(params: {
         originalMonthlyCostUsd,
         monthlySavingsUsd
       ),
+      contributionBreakdown: [],
       evidenceStatus: targetModel.taskQualityProfiles[input.taskType].evidenceStatus,
       assessmentConfidence:
         targetModel.taskQualityProfiles[input.taskType].assessmentConfidence,
@@ -289,6 +324,24 @@ export function evaluateCachingScenario(params: {
       traces,
     };
   }
+
+  const priorSteps = params.priorSteps ?? [];
+  const beforeCost = params.stepBeforeCostUsd ?? originalMonthlyCostUsd;
+  const incremental = beforeCost - optimizedMonthlyCostUsd;
+  const contributionBreakdown: OptimizationContributionStep[] = [
+    ...priorSteps,
+    {
+      stepOrder: priorSteps.length + 1,
+      strategyName: "Prompt Caching",
+      costBeforeUsd: beforeCost,
+      costAfterUsd: optimizedMonthlyCostUsd,
+      incrementalSavingsUsd: incremental,
+      incrementalSavingsPercent: calculateSavingsPercent(
+        originalMonthlyCostUsd,
+        incremental
+      ),
+    },
+  ];
 
   return {
     scenarioId,
@@ -306,6 +359,7 @@ export function evaluateCachingScenario(params: {
       originalMonthlyCostUsd,
       monthlySavingsUsd
     ),
+    contributionBreakdown,
     evidenceStatus: targetModel.taskQualityProfiles[input.taskType].evidenceStatus,
     assessmentConfidence:
       targetModel.taskQualityProfiles[input.taskType].assessmentConfidence,

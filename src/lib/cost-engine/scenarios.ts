@@ -7,6 +7,7 @@ import {
 import type {
   CalculationTrace,
   ModelRecord,
+  OptimizationContributionStep,
   OptimizationScenarioResult,
   OptimizationStrategyType,
 } from "@/types";
@@ -16,7 +17,8 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
-import { computeTrafficSegment, resolveCachedPrefixTokens } from "./baseline";
+import { computeTrafficSegment } from "./baseline";
+import { resolveCacheAssumptions } from "./cache-assumptions";
 import { evaluateBatchScenario } from "./batch";
 import { buildUnavailableScenario, evaluateCachingScenario } from "./caching";
 import {
@@ -24,7 +26,36 @@ import {
   filterCandidateModels,
 } from "./model-switch";
 import { evaluateOffPeakScenario } from "./off-peak";
+import {
+  evaluateRoutingScenario,
+  findEligibleEasyRoutingModels,
+} from "./routing";
 import type { ValidatedWorkload } from "./validation";
+
+function buildContributionSteps(
+  originalMonthlyCostUsd: number,
+  intermediateStages: { name: string; costAfterUsd: number }[]
+): OptimizationContributionStep[] {
+  const steps: OptimizationContributionStep[] = [];
+  let prevCost = originalMonthlyCostUsd;
+  for (let i = 0; i < intermediateStages.length; i++) {
+    const stage = intermediateStages[i];
+    const incremental = prevCost - stage.costAfterUsd;
+    steps.push({
+      stepOrder: i + 1,
+      strategyName: stage.name,
+      costBeforeUsd: prevCost,
+      costAfterUsd: stage.costAfterUsd,
+      incrementalSavingsUsd: incremental,
+      incrementalSavingsPercent: calculateSavingsPercent(
+        originalMonthlyCostUsd,
+        incremental
+      ),
+    });
+    prevCost = stage.costAfterUsd;
+  }
+  return steps;
+}
 
 /**
  * Independently evaluates a combined Caching + Batch scenario (optionally with
@@ -37,6 +68,7 @@ export function evaluateCombinedCachingAndBatch(params: {
   strategyType: OptimizationStrategyType;
   strategiesUsed: string[];
   scenarioId: string;
+  intermediateStagesBeforeBatch?: { name: string; costAfterUsd: number }[];
 }): OptimizationScenarioResult {
   const {
     validated,
@@ -61,9 +93,7 @@ export function evaluateCombinedCachingAndBatch(params: {
   }
 
   const batchEligiblePct = input.batchEligibleRequestPercent ?? 0;
-  const prefixTokens = resolveCachedPrefixTokens(input);
-
-  if (batchEligiblePct <= 0 || prefixTokens <= 0) {
+  if (batchEligiblePct <= 0) {
     return buildUnavailableScenario({
       scenarioId,
       strategyType,
@@ -71,21 +101,7 @@ export function evaluateCombinedCachingAndBatch(params: {
       targetModel,
       originalMonthlyCostUsd,
       status: "ineligible",
-      reason:
-        "Combined caching + batch requires both batchEligibleRequestPercent > 0 and repeated prefix tokens > 0.",
-    });
-  }
-
-  if (input.cacheHitRatePercent === undefined) {
-    return buildUnavailableScenario({
-      scenarioId,
-      strategyType,
-      strategiesUsed,
-      targetModel,
-      originalMonthlyCostUsd,
-      status: "conditional",
-      reason:
-        "cacheHitRatePercent is required to evaluate combined caching + batch savings.",
+      reason: "Combined caching + batch requires batchEligibleRequestPercent > 0.",
     });
   }
 
@@ -108,7 +124,8 @@ export function evaluateCombinedCachingAndBatch(params: {
     targetModel.id,
     input.reportPricingDate,
     perRequestInputTokensForTier,
-    "standard"
+    "standard",
+    [targetModel]
   );
   if (!stdPricingRes.ok) {
     return buildUnavailableScenario({
@@ -123,6 +140,36 @@ export function evaluateCombinedCachingAndBatch(params: {
   }
 
   const cachePricing = stdPricingRes.value.cachePricing;
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing,
+    cacheUsageFraction: 1,
+  });
+
+  if (!cacheResolved.ok) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: cacheResolved.status,
+      reason: cacheResolved.reason,
+    });
+  }
+
+  if (cacheResolved.prefixTokensPerRequest <= 0) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: "ineligible",
+      reason: "Combined caching + batch requires repeated prefix tokens > 0.",
+    });
+  }
+
   if (!isReliableForCacheSavings(cachePricing)) {
     return buildUnavailableScenario({
       scenarioId,
@@ -136,7 +183,7 @@ export function evaluateCombinedCachingAndBatch(params: {
   }
 
   const minTokens = cachePricing.minimumCacheableTokens ?? 0;
-  if (prefixTokens < minTokens) {
+  if (cacheResolved.prefixTokensPerRequest < minTokens) {
     return buildUnavailableScenario({
       scenarioId,
       strategyType,
@@ -144,7 +191,7 @@ export function evaluateCombinedCachingAndBatch(params: {
       targetModel,
       originalMonthlyCostUsd,
       status: "ineligible",
-      reason: `Prefix (${prefixTokens} tokens) is below minimum cacheable threshold (${minTokens} tokens).`,
+      reason: `Prefix (${cacheResolved.prefixTokensPerRequest} tokens) is below minimum cacheable threshold (${minTokens} tokens).`,
     });
   }
 
@@ -171,18 +218,11 @@ export function evaluateCombinedCachingAndBatch(params: {
   const offPeakFrac = percentToFraction(existingOffPeakPct);
   const standardFrac = Math.max(0, 1 - batchFrac - offPeakFrac);
 
-  const hitFrac = percentToFraction(input.cacheHitRatePercent);
-  const writeFrac =
-    input.cacheWriteRatePercent !== undefined
-      ? percentToFraction(input.cacheWriteRatePercent)
-      : input.cacheRefreshesPerMonth !== undefined && input.monthlyRequests > 0
-        ? Math.min(1, input.cacheRefreshesPerMonth / input.monthlyRequests)
-        : 0;
-
   const assumptions = [
-    `Independently combines ${targetBatchPct}% Batch API routing with ${input.cacheHitRatePercent}% cache-hit rate on ${prefixTokens} prefix tokens.`,
+    `Independently combines ${targetBatchPct}% Batch API routing with ${input.cacheHitRatePercent}% cache-hit rate on ${cacheResolved.prefixTokensPerRequest} prefix tokens.`,
   ];
 
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
   const traces: CalculationTrace[] = [];
   const segments = [
     {
@@ -210,10 +250,14 @@ export function evaluateCombinedCachingAndBatch(params: {
       : []),
   ];
 
+  let storageBilled = false;
   for (const seg of segments) {
     if (seg.requests <= 0) {
       continue;
     }
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model: targetModel,
@@ -224,11 +268,12 @@ export function evaluateCombinedCachingAndBatch(params: {
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: 1,
-      cachedPrefixTokensPerRequest: prefixTokens,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
     if (!segRes.ok) {
@@ -242,6 +287,7 @@ export function evaluateCombinedCachingAndBatch(params: {
         reason: segRes.missingRequirements.join("; "),
       });
     }
+    storageBilled = true;
     traces.push(segRes.trace);
   }
 
@@ -262,6 +308,22 @@ export function evaluateCombinedCachingAndBatch(params: {
     });
   }
 
+  const priorStages = params.intermediateStagesBeforeBatch ?? [
+    {
+      name: "Prompt Caching",
+      costAfterUsd: evaluateCachingScenario({
+        validated,
+        targetModel,
+        originalMonthlyCostUsd,
+      }).optimizedMonthlyCostUsd,
+    },
+  ];
+
+  const contributionBreakdown = buildContributionSteps(originalMonthlyCostUsd, [
+    ...priorStages,
+    { name: "Batch Processing", costAfterUsd: optimizedMonthlyCostUsd },
+  ]);
+
   const profile = targetModel.taskQualityProfiles[input.taskType];
   return {
     scenarioId,
@@ -279,6 +341,7 @@ export function evaluateCombinedCachingAndBatch(params: {
       originalMonthlyCostUsd,
       monthlySavingsUsd
     ),
+    contributionBreakdown,
     evidenceStatus: profile.evidenceStatus,
     assessmentConfidence: profile.assessmentConfidence,
     assumptions,
@@ -293,13 +356,14 @@ export function evaluateCombinedCachingAndBatch(params: {
 }
 
 /**
- * Generates all valid single and combined optimization scenarios for a workload.
+ * Generates all valid single and combined optimization scenarios for a workload,
+ * including request-level routing.
  */
 export function generateWorkloadScenarios(
   validated: ValidatedWorkload,
   originalMonthlyCostUsd: number
 ) {
-  const { model } = validated;
+  const { model, input } = validated;
   const scenarios: OptimizationScenarioResult[] = [];
 
   // 1. Current-model optimizations
@@ -335,62 +399,115 @@ export function generateWorkloadScenarios(
     })
   );
 
-  // 2. Candidate model substitutions + combinations
+  // 2. Request-level routing (easy requests -> smaller model; complex -> current model)
+  if ((input.easyRequestPercent ?? 0) > 0 && input.acknowledgeConstantTokens !== false) {
+    const easyModels = findEligibleEasyRoutingModels(validated);
+    for (const easyModel of easyModels) {
+      scenarios.push(
+        evaluateRoutingScenario({
+          validated,
+          easyModel,
+          originalMonthlyCostUsd,
+        })
+      );
+    }
+  }
+
+  // 3. Candidate model substitutions + combinations
   const { eligible, excluded } = filterCandidateModels(validated);
 
-  for (const candidate of eligible) {
-    scenarios.push(
-      evaluateModelSwitchScenario({
+  if (input.acknowledgeConstantTokens !== false) {
+    for (const candidate of eligible) {
+      const switchRes = evaluateModelSwitchScenario({
         validated,
         targetModel: candidate,
         originalMonthlyCostUsd,
-      })
-    );
+      });
+      scenarios.push(switchRes);
 
-    if (resolveCachedPrefixTokens(validated.input) > 0) {
-      scenarios.push(
-        evaluateCachingScenario({
+      const switchCost =
+        switchRes.eligibilityStatus === "eligible"
+          ? switchRes.optimizedMonthlyCostUsd
+          : originalMonthlyCostUsd;
+      const switchSteps =
+        switchRes.eligibilityStatus === "eligible"
+          ? switchRes.contributionBreakdown
+          : [];
+
+      const hasPrefix =
+        (input.repeatedInputPrefixPercent ?? 0) > 0 ||
+        (input.cachedPrefixTokens ?? 0) > 0;
+
+      if (hasPrefix) {
+        scenarios.push(
+          evaluateCachingScenario({
+            validated,
+            targetModel: candidate,
+            originalMonthlyCostUsd,
+            strategyType: "model_switch_plus_caching",
+            strategiesUsed: ["Model Substitution", "Prompt Caching"],
+            scenarioIdPrefix: "switch-caching",
+            stepBeforeCostUsd: switchCost,
+            priorSteps: switchSteps,
+          })
+        );
+      }
+
+      if ((input.batchEligibleRequestPercent ?? 0) > 0) {
+        scenarios.push(
+          evaluateBatchScenario({
+            validated,
+            targetModel: candidate,
+            originalMonthlyCostUsd,
+            strategyType: "model_switch_plus_batch",
+            strategiesUsed: ["Model Substitution", "Batch Processing"],
+            scenarioIdPrefix: "switch-batch",
+            stepBeforeCostUsd: switchCost,
+            priorSteps: switchSteps,
+          })
+        );
+      }
+
+      if (hasPrefix && (input.batchEligibleRequestPercent ?? 0) > 0) {
+        const cachingAfterSwitch = evaluateCachingScenario({
           validated,
           targetModel: candidate,
           originalMonthlyCostUsd,
           strategyType: "model_switch_plus_caching",
           strategiesUsed: ["Model Substitution", "Prompt Caching"],
-          scenarioIdPrefix: "switch-caching",
-        })
-      );
-    }
+          scenarioIdPrefix: "switch-caching-stage",
+          stepBeforeCostUsd: switchCost,
+          priorSteps: switchSteps,
+        });
 
-    if ((validated.input.batchEligibleRequestPercent ?? 0) > 0) {
-      scenarios.push(
-        evaluateBatchScenario({
-          validated,
-          targetModel: candidate,
-          originalMonthlyCostUsd,
-          strategyType: "model_switch_plus_batch",
-          strategiesUsed: ["Model Substitution", "Batch Processing"],
-          scenarioIdPrefix: "switch-batch",
-        })
-      );
-    }
-
-    if (
-      resolveCachedPrefixTokens(validated.input) > 0 &&
-      (validated.input.batchEligibleRequestPercent ?? 0) > 0
-    ) {
-      scenarios.push(
-        evaluateCombinedCachingAndBatch({
-          validated,
-          targetModel: candidate,
-          originalMonthlyCostUsd,
-          strategyType: "model_switch_plus_caching_plus_batch",
-          strategiesUsed: [
-            "Model Substitution",
-            "Prompt Caching",
-            "Batch Processing",
-          ],
-          scenarioId: `switch-caching-batch-${candidate.id}`,
-        })
-      );
+        scenarios.push(
+          evaluateCombinedCachingAndBatch({
+            validated,
+            targetModel: candidate,
+            originalMonthlyCostUsd,
+            strategyType: "model_switch_plus_caching_plus_batch",
+            strategiesUsed: [
+              "Model Substitution",
+              "Prompt Caching",
+              "Batch Processing",
+            ],
+            scenarioId: `switch-caching-batch-${candidate.id}`,
+            intermediateStagesBeforeBatch: [
+              ...(switchRes.eligibilityStatus === "eligible"
+                ? [{ name: "Model Substitution", costAfterUsd: switchCost }]
+                : []),
+              ...(cachingAfterSwitch.eligibilityStatus === "eligible"
+                ? [
+                    {
+                      name: "Prompt Caching",
+                      costAfterUsd: cachingAfterSwitch.optimizedMonthlyCostUsd,
+                    },
+                  ]
+                : []),
+            ],
+          })
+        );
+      }
     }
   }
 

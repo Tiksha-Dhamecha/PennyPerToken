@@ -1,6 +1,6 @@
 # PennyPerToken — Build & Engineering Log
 
-This log records only actual completed development activity, architectural changes, and verification runs.
+This log records only actual completed development activity and verification runs.
 
 ## Environment & Clean Installation
 
@@ -16,44 +16,17 @@ This log records only actual completed development activity, architectural chang
 
 ---
 
-## Phase 1 — Foundation Architecture (Pre-existing)
+## Daily Entries
 
-- Next.js 16.5.1 (App Router, Turbopack), TypeScript strict mode, Tailwind CSS v4, shadcn/ui, Lucide icons.
-- Shared layout (`SiteHeader`, `SiteFooter`, `PageContainer`) and route shells (`/`, `/calculator`, `/reports/[id]`).
-- Initial domain contracts in `src/types/index.ts`, formatting utilities in `src/lib/utils/format.ts`, and Vitest setup (`tests/unit/format.test.ts`, `tests/components/navigation.test.tsx`).
+### 2026-12-16 — Phase 2, Phase 2.1, and Phase 3 Implementation
+- **Phase 2:** Implemented 19-model versioned catalogue across 6 providers (`openai`, `anthropic`, `google`, `mistral`, `deepseek`, `together`), quality profiles, `PRICING_SOURCES.md`, `MODEL_TIERS.md`, and updated tagline to `"Every token counts."`.
+- **Phase 2.1:** Added OpenAI `>272k` tier for `gpt-6.3-astra`, corrected Anthropic `512`-token and Gemini `4,096`-token cache minimums, unified `standard`/`batch`/`off_peak` pricing resolution, deep-froze catalogue records, added `evaluateModelEligibility()`, updated `formatCurrency()` for non-finite values, and added `.github/workflows/ci.yml`.
+- **Phase 3:** Added OpenAI `>272k` tiers to `gpt-6.2-sol`, `gpt-6.1-terra`, and `gpt-6-luna`; implemented `src/types/cost-engine.ts` and modular engine services in `src/lib/cost-engine/`; added `COST_ENGINE.md`, `TESTS.md`, and `tests/unit/cost-engine.test.ts` (92 passing tests).
 
----
-
-## Phase 2 — Versioned Model Catalogue & Quality Classification
-
-- Added strongly typed domain contracts in `src/types/models.ts`, `src/types/pricing.ts`, and `src/types/workload.ts`.
-- Implemented 19 models across 6 providers (`openai`, `anthropic`, `google`, `mistral`, `deepseek`, `together`) in `src/lib/models/providers/`.
-- Added versioned pricing resolution (`getActivePricingVersion`, `getApplicablePricing`, `getContextPricingTier`), alias resolution, and task-specific quality profiles.
-- Updated branding tagline to **"Every token counts."** and authored `PRICING_SOURCES.md` and `MODEL_TIERS.md`.
-
----
-
-## Phase 2.1 — Pricing Correctness, Catalogue Reliability & Testing Hardening
-
-- **Provider Pricing Corrections:**
-  - Added OpenAI `gpt-6.3-astra` long-context pricing tier (`> 272,000` input tokens: `$16.00` input / `$60.00` output / `$0.80` cache read / `$20.00` 30m write / `$40.00` 12h write; batch `$8.00` input / `$30.00` output / `$0.40` cache read; >272k batch cache-write kept `null`).
-  - Corrected Anthropic Claude 5.2/5.5 minimum cacheable prefix threshold from `1,024` to `512` tokens and bounded Haiku long-context tier to `1,000,000` max context.
-  - Updated Google Gemini 4 and Gemini 3.5 Flash-Lite minimum cacheable prefix threshold to `4,096` tokens.
-  - Updated Together AI batch pricing for non-discounted models (`glm-5.3`, `muse-glimmer-30b`, `qwen3.5-9b`) to execute at standard serverless rates with `discountAvailable: false`.
-- **Pricing Resolution & Immutability Hardening:**
-  - Unified `standard`, `batch`, and `off_peak` resolution in `resolveActivePricingVersion()` and `resolveApplicablePricing()` with `effectivePricing`, `effectiveCacheReadPerMillion`, and `effectiveCacheWritePerMillionByTtl`.
-  - Added strict calendar date validation (`parseIsoTimestampMs`), context-window upper bound validation, overlapping context-tier detection, and `UNSUPPORTED_SERVICE_TIER` error codes.
-  - Deep-froze `PROVIDERS` and `MODEL_CATALOGUE` and returned `structuredClone` copies from public getters; added `validateCatalogueIntegrity()` to detect duplicate IDs and alias collisions.
-- **Eligibility, Workload & Formatting Hardening:**
-  - Added `evaluateModelEligibility()` and `isReliableForCacheSavings()` in `src/lib/models/quality-tiers.ts`.
-  - Fixed `rag_qa` legacy mapping to `"rag-qa"` instead of `"classification"`.
-  - Updated `formatCurrency()` in `src/lib/utils/format.ts` to return `"N/A"` for non-finite values (`NaN`, `Infinity`) instead of `"$0.00"`.
-- **CI Workflow:** Added `.github/workflows/ci.yml` running `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on Node.js 24.
-
----
-
-## Phase 3 — Deterministic Cost Engine & Optimization Intelligence
-
-- **Catalogue Verification:** Added OpenAI `>272,000`-token long-context pricing tiers to `gpt-6.2-sol`, `gpt-6.1-terra`, and `gpt-6-luna` (matching `gpt-6.3-astra`'s 2x input/cache and 1.5x output scaling).
-- **Contracts & Architecture:** Added `src/types/cost-engine.ts` and modular engine services (`constants.ts`, `arithmetic.ts`, `validation.ts`, `baseline.ts`, `caching.ts`, `batch.ts`, `off-peak.ts`, `model-switch.ts`, `scenarios.ts`, `recommendations.ts`, `aggregation.ts`) in `src/lib/cost-engine/`.
-- **Testing & Documentation:** Added `tests/unit/cost-engine.test.ts`, `COST_ENGINE.md`, and `TESTS.md`.
+### 2026-12-17 — Phase 3.1 Financial Correctness, Request Routing & Engine Hardening
+- Verified and populated `128,000` max output tokens for all 4 Anthropic Claude 5.2/5.5 models and `393,216` (`384K`) max output tokens for both DeepSeek models (`sharedContextWindow: true`).
+- Implemented unified cache-assumption resolver (`src/lib/cost-engine/cache-assumptions.ts`) enforcing `ordinaryInputTokens + cacheReadTokens + cacheWriteTokens = totalInputTokens`, rejecting missing/conflicting hit and write assumptions, and implementing OpenAI `128`-token / Mistral `64`-token prefix block alignment.
+- Fixed multi-segment cache storage accounting (`cacheInstanceMode: "shared" | "separate"`).
+- Implemented request-level routing (`src/lib/cost-engine/routing.ts`) and step-by-step `contributionBreakdown` reconciliation across single and combined scenarios.
+- Strengthened runtime validation for booleans, provider lists, overflow, combined context capacity, `maxInputTokens`, and consistent report pricing dates.
+- Expanded regression tests in `tests/unit/cost-engine.test.ts` and verified with `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.

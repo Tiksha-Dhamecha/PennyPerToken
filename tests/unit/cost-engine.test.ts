@@ -6,6 +6,7 @@ import {
   evaluateCachingScenario,
   evaluateCombinedCachingAndBatch,
   evaluateOffPeakScenario,
+  evaluateRoutingScenario,
   evaluateWorkloadOptimization,
   generateMultiWorkloadReport,
   validateWorkloadInput,
@@ -108,36 +109,56 @@ describe("Phase 3 Deterministic Cost Engine", () => {
     expect(res.savingsPercent).toBeCloseTo(30, 6);
   });
 
-  it("4. charges replacement cache-write pricing once without adding ordinary input rate", () => {
-    // gpt-6.2-sol, 100,000 reqs, 2,000 in (1,500 repeated prefix), 0 out
-    // 80% hit, 20% write (30m TTL = $2.50/M replacement), 500 ordinary in ($2.00/M)
-    // Per request: 500 ordinary + 1200 read ($0.10/M) + 300 write ($2.50/M)
-    // Monthly: 50M * $2.00/M ($100) + 120M * $0.10/M ($12) + 30M * $2.50/M ($75) = $187.00
-    const validated = validateWorkloadInput(
+  it("4. charges replacement cache-write pricing once and aligns OpenAI 128-token blocks", () => {
+    // Exact 128-token multiple: 1536 tokens (12 * 128)
+    // 100,000 reqs, 2,000 in, 0 out, 80% hit, 20% write (30m TTL = $2.50/M)
+    // Ordinary: 46.4M * $2.00/M = $92.80
+    // Read: 122.88M * $0.10/M = $12.288
+    // Write: 30.72M * $2.50/M = $76.80
+    // Total = $181.888
+    const alignedValidated = validateWorkloadInput(
       makeWorkload({
         avgInputTokens: 2000,
         avgOutputTokens: 0,
         monthlyRequests: 100_000,
-        repeatedInputPrefixPercent: 75, // 1,500 tokens
+        cachedPrefixTokens: 1536,
         cacheHitRatePercent: 80,
         cacheWriteRatePercent: 20,
         cacheTtl: "30m",
       })
     );
-    expect(validated.ok).toBe(true);
-    if (!validated.ok) return;
+    expect(alignedValidated.ok).toBe(true);
+    if (!alignedValidated.ok) return;
 
-    const baseline = calculateWorkloadBaseline(validated.value);
-    expect(baseline.currentMonthlyCostUsd).toBeCloseTo(400, 6); // 200M * $2.00/M
-
-    const caching = evaluateCachingScenario({
-      validated: validated.value,
-      targetModel: validated.value.model,
+    const alignedCaching = evaluateCachingScenario({
+      validated: alignedValidated.value,
+      targetModel: alignedValidated.value.model,
       originalMonthlyCostUsd: 400,
     });
-    expect(caching.eligibilityStatus).toBe("eligible");
-    expect(caching.optimizedMonthlyCostUsd).toBeCloseTo(187, 6);
-    expect(caching.monthlySavingsUsd).toBeCloseTo(213, 6);
+    expect(alignedCaching.eligibilityStatus).toBe("eligible");
+    expect(alignedCaching.optimizedMonthlyCostUsd).toBeCloseTo(181.888, 6);
+
+    // Non-multiple: 1500 tokens -> aligned to 1408, trailing 92 tokens billed as ordinary input -> $200.064
+    const unalignedValidated = validateWorkloadInput(
+      makeWorkload({
+        avgInputTokens: 2000,
+        avgOutputTokens: 0,
+        monthlyRequests: 100_000,
+        repeatedInputPrefixPercent: 75, // 1500 tokens
+        cacheHitRatePercent: 80,
+        cacheWriteRatePercent: 20,
+        cacheTtl: "30m",
+      })
+    );
+    expect(unalignedValidated.ok).toBe(true);
+    if (!unalignedValidated.ok) return;
+
+    const unalignedCaching = evaluateCachingScenario({
+      validated: unalignedValidated.value,
+      targetModel: unalignedValidated.value.model,
+      originalMonthlyCostUsd: 400,
+    });
+    expect(unalignedCaching.optimizedMonthlyCostUsd).toBeCloseTo(200.064, 6);
   });
 
   it("5. applies standard input + surcharge for surcharge-based write pricing", () => {
@@ -150,6 +171,7 @@ describe("Phase 3 Deterministic Cost Engine", () => {
           contextPricingTiers: [],
           cachePricing: {
             ...baseModel.pricingVersions[0].cachePricing,
+            blockSizeTokens: null,
             writePricingMode: "no_extra_write_fee" as const,
           },
         },
@@ -595,5 +617,249 @@ describe("Phase 3 Deterministic Cost Engine", () => {
       (reportRes.value.totals.recommendedTotalMonthlyCostUsd ?? 0) * 0.8,
       6
     );
+  });
+
+  it("29. computes partial, 0%, and 100% request-level routing accurately", () => {
+    // Astra baseline: 100,000 reqs, 1,000 in ($8/M), 500 out ($40/M) = $2,800
+    // 70% routed to Luna ($0.10/M in, $0.50/M out):
+    //   30% Astra = $840.00; 70% Luna = $24.50; Total = $864.50; Savings = $1,935.50
+    const luna = getModelById("gpt-6-luna")!;
+    const partialValidated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.3-astra",
+        monthlyRequests: 100_000,
+        easyRequestPercent: 70,
+        easyRequestQualityRequirement: "cheapest_that_works",
+      })
+    );
+    expect(partialValidated.ok).toBe(true);
+    if (!partialValidated.ok) return;
+
+    const routedPartial = evaluateRoutingScenario({
+      validated: partialValidated.value,
+      easyModel: luna,
+      originalMonthlyCostUsd: 2800,
+    });
+    expect(routedPartial.eligibilityStatus).toBe("eligible");
+    expect(routedPartial.optimizedMonthlyCostUsd).toBeCloseTo(864.5, 6);
+    expect(routedPartial.monthlySavingsUsd).toBeCloseTo(1935.5, 6);
+    expect(routedPartial.traces).toHaveLength(2);
+
+    // 0% routing -> ineligible
+    const zeroValidated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.3-astra",
+        monthlyRequests: 100_000,
+        easyRequestPercent: 0,
+      })
+    );
+    expect(zeroValidated.ok).toBe(true);
+    if (zeroValidated.ok) {
+      const zeroRouted = evaluateRoutingScenario({
+        validated: zeroValidated.value,
+        easyModel: luna,
+        originalMonthlyCostUsd: 2800,
+      });
+      expect(zeroRouted.eligibilityStatus).toBe("ineligible");
+    }
+
+    // 100% routing -> only 1 trace (easyModel)
+    const fullValidated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.3-astra",
+        monthlyRequests: 100_000,
+        easyRequestPercent: 100,
+      })
+    );
+    expect(fullValidated.ok).toBe(true);
+    if (fullValidated.ok) {
+      const fullRouted = evaluateRoutingScenario({
+        validated: fullValidated.value,
+        easyModel: luna,
+        originalMonthlyCostUsd: 2800,
+      });
+      expect(fullRouted.eligibilityStatus).toBe("eligible");
+      expect(fullRouted.traces).toHaveLength(1);
+      expect(fullRouted.optimizedMonthlyCostUsd).toBeCloseTo(35, 6);
+    }
+  });
+
+  it("30. rejects inconsistent derived cache-write partition (90% hit + 50% refreshes = 140%)", () => {
+    // 100,000 reqs, 2,000 in (200M total input), 90% hit, 50,000 refreshes (50% write)
+    const validated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.2-sol",
+        monthlyRequests: 100_000,
+        avgInputTokens: 2000,
+        avgOutputTokens: 0,
+        repeatedInputPrefixPercent: 75,
+        cacheHitRatePercent: 90,
+        cacheRefreshesPerMonth: 50_000,
+      })
+    );
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+
+    const caching = evaluateCachingScenario({
+      validated: validated.value,
+      targetModel: validated.value.model,
+      originalMonthlyCostUsd: 400,
+    });
+    expect(caching.eligibilityStatus).toBe("ineligible");
+    expect(caching.exclusionReasons[0]).toContain("exceeds 100%");
+  });
+
+  it("31. applies cacheRefreshesPerMonth in existing baseline and rejects missing cache assumptions", () => {
+    const withRefreshes = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.2-sol",
+        monthlyRequests: 100_000,
+        avgInputTokens: 2000,
+        avgOutputTokens: 0,
+        existingCacheUsagePercent: 100,
+        cachedPrefixTokens: 1536,
+        cacheHitRatePercent: 80,
+        cacheRefreshesPerMonth: 20_000, // 20%
+        cacheTtl: "30m",
+      })
+    );
+    expect(withRefreshes.ok).toBe(true);
+    if (withRefreshes.ok) {
+      const baseline = calculateWorkloadBaseline(withRefreshes.value);
+      expect(baseline.status).toBe("complete");
+      expect(baseline.currentMonthlyCostUsd).toBeCloseTo(181.888, 6);
+    }
+
+    // Missing cacheHitRatePercent in existing baseline -> incomplete
+    const missingHit = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.2-sol",
+        existingCacheUsagePercent: 50,
+        repeatedInputPrefixPercent: 50,
+      })
+    );
+    expect(missingHit.ok).toBe(true);
+    if (missingHit.ok) {
+      const baseline = calculateWorkloadBaseline(missingHit.value);
+      expect(baseline.status).toBe("incomplete");
+    }
+  });
+
+  it("32. distinguishes shared vs separate cache storage across traffic segments", () => {
+    const sharedValidated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gemini-3.5-flash-lite",
+        monthlyRequests: 100_000,
+        avgInputTokens: 10_000,
+        avgOutputTokens: 0,
+        repeatedInputPrefixPercent: 50,
+        existingCacheUsagePercent: 100,
+        existingBatchUsagePercent: 50,
+        cacheHitRatePercent: 100,
+        cacheWriteRatePercent: 0,
+        cacheStorageHoursPerMonth: 720,
+        cacheInstanceMode: "shared",
+      })
+    );
+    const separateValidated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gemini-3.5-flash-lite",
+        monthlyRequests: 100_000,
+        avgInputTokens: 10_000,
+        avgOutputTokens: 0,
+        repeatedInputPrefixPercent: 50,
+        existingCacheUsagePercent: 100,
+        existingBatchUsagePercent: 50,
+        cacheHitRatePercent: 100,
+        cacheWriteRatePercent: 0,
+        cacheStorageHoursPerMonth: 720,
+        cacheInstanceMode: "separate",
+      })
+    );
+    expect(sharedValidated.ok && separateValidated.ok).toBe(true);
+    if (!sharedValidated.ok || !separateValidated.ok) return;
+
+    const sharedBaseline = calculateWorkloadBaseline(sharedValidated.value);
+    const separateBaseline = calculateWorkloadBaseline(separateValidated.value);
+
+    // Shared bills $3.60 once; separate bills $3.60 on both batch and standard ($7.20)
+    expect(
+      (separateBaseline.currentMonthlyCostUsd ?? 0) -
+        (sharedBaseline.currentMonthlyCostUsd ?? 0)
+    ).toBeCloseTo(3.6, 6);
+  });
+
+  it("33. validates combined context capacity, non-finite overflow, booleans, providers, and mixed report dates", () => {
+    // 950k in + 100k out > 1M shared context on Claude Sonnet 5.5
+    expect(
+      validateWorkloadInput(
+        makeWorkload({
+          currentModelId: "claude-sonnet-5-5",
+          avgInputTokens: 950_000,
+          avgOutputTokens: 100_000,
+        })
+      ).ok
+    ).toBe(false);
+
+    // Overflow product
+    expect(
+      validateWorkloadInput(
+        makeWorkload({
+          monthlyRequests: 1e308,
+          avgInputTokens: 100,
+        })
+      ).ok
+    ).toBe(false);
+
+    // Invalid boolean and invalid provider
+    expect(
+      validateWorkloadInput(
+        makeWorkload({
+          requireToolCalling: "yes" as unknown as boolean,
+        })
+      ).ok
+    ).toBe(false);
+
+    expect(
+      validateWorkloadInput(
+        makeWorkload({
+          allowedProviders: ["invalid-provider"] as unknown as ("openai")[],
+        })
+      ).ok
+    ).toBe(false);
+
+    // Mixed report dates rejected by default
+    const mixedRes = generateMultiWorkloadReport([
+      makeWorkload({ id: "w-1", reportPricingDate: "2026-12-15" }),
+      makeWorkload({ id: "w-2", reportPricingDate: "2027-01-15" }),
+    ]);
+    expect(mixedRes.ok).toBe(false);
+  });
+
+  it("34. reconciles optimization contributionBreakdown sum to total monthlySavingsUsd", () => {
+    const validated = validateWorkloadInput(
+      makeWorkload({
+        currentModelId: "gpt-6.3-astra",
+        monthlyRequests: 100_000,
+        avgInputTokens: 2000,
+        avgOutputTokens: 500,
+        cachedPrefixTokens: 1024,
+        cacheHitRatePercent: 80,
+        cacheWriteRatePercent: 20,
+        batchEligibleRequestPercent: 50,
+      })
+    );
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+
+    const report = evaluateWorkloadOptimization(validated.value);
+    for (const scenario of report.rankedScenarios) {
+      expect(scenario.contributionBreakdown.length).toBeGreaterThan(0);
+      const sumIncremental = scenario.contributionBreakdown.reduce(
+        (acc, step) => acc + step.incrementalSavingsUsd,
+        0
+      );
+      expect(sumIncremental).toBeCloseTo(scenario.monthlySavingsUsd, 6);
+    }
   });
 });

@@ -6,6 +6,7 @@ import {
 import type {
   CalculationTrace,
   ModelRecord,
+  OptimizationContributionStep,
   OptimizationScenarioResult,
 } from "@/types";
 import {
@@ -14,14 +15,13 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
-import { computeTrafficSegment, resolveCachedPrefixTokens } from "./baseline";
+import { computeTrafficSegment } from "./baseline";
+import { resolveCacheAssumptions } from "./cache-assumptions";
 import { buildUnavailableScenario } from "./caching";
 import type { ValidatedWorkload } from "./validation";
 
 /**
  * Evaluates asynchronous batch processing optimization for a target model.
- * Respects latency sensitivity, provider batch discounts vs. standard-rate batch
- * execution, and existing batch usage (never double-counting).
  */
 export function evaluateBatchScenario(params: {
   validated: ValidatedWorkload;
@@ -30,6 +30,8 @@ export function evaluateBatchScenario(params: {
   strategyType?: OptimizationScenarioResult["strategyType"];
   strategiesUsed?: string[];
   scenarioIdPrefix?: string;
+  stepBeforeCostUsd?: number;
+  priorSteps?: OptimizationContributionStep[];
 }): OptimizationScenarioResult {
   const { validated, targetModel, originalMonthlyCostUsd } = params;
   const { input, perRequestInputTokensForTier } = validated;
@@ -91,7 +93,8 @@ export function evaluateBatchScenario(params: {
     targetModel.id,
     input.reportPricingDate,
     perRequestInputTokensForTier,
-    "batch"
+    "batch",
+    [targetModel]
   );
   if (!pricingRes.ok) {
     return buildUnavailableScenario({
@@ -118,22 +121,29 @@ export function evaluateBatchScenario(params: {
   const existingCacheFrac = percentToFraction(
     input.existingCacheUsagePercent ?? 0
   );
-  const prefixTokens = resolveCachedPrefixTokens(input);
-  const hitFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheHitRatePercent ?? 100)
-      : 0;
-  const writeFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheWriteRatePercent ?? 0)
-      : 0;
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing: pricingRes.value.cachePricing,
+    cacheUsageFraction: existingCacheFrac,
+  });
+
+  if (!cacheResolved.ok) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: cacheResolved.status,
+      reason: cacheResolved.reason,
+    });
+  }
 
   const batchCompatibleWithCache =
     pricingRes.value.cachePricing.batchCompatibility ===
       "combinable_documented" ||
     pricingRes.value.cachePricing.batchCompatibility === "exempt_from_write_fee";
 
-  const traces: CalculationTrace[] = [];
   const assumptions: string[] = [
     `Routes ${targetBatchPct}% of requests to Batch API (${pricingRes.value.batchPricing.completionWindow ?? "24h"} completion window) and ${100 - targetBatchPct - existingOffPeakPct}% to standard synchronous tier.`,
   ];
@@ -173,10 +183,17 @@ export function evaluateBatchScenario(params: {
       : []),
   ];
 
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
+  const traces: CalculationTrace[] = [];
+  let storageBilled = false;
+
   for (const seg of segments) {
     if (seg.requests <= 0) {
       continue;
     }
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model: targetModel,
@@ -187,11 +204,12 @@ export function evaluateBatchScenario(params: {
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: seg.cacheFrac,
-      cachedPrefixTokensPerRequest: prefixTokens,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
     if (!segRes.ok) {
@@ -204,6 +222,9 @@ export function evaluateBatchScenario(params: {
         status: "unavailable",
         reason: segRes.missingRequirements.join("; "),
       });
+    }
+    if (seg.cacheFrac > 0 && cacheResolved.prefixTokensPerRequest > 0) {
+      storageBilled = true;
     }
     traces.push(segRes.trace);
   }
@@ -226,6 +247,24 @@ export function evaluateBatchScenario(params: {
     });
   }
 
+  const priorSteps = params.priorSteps ?? [];
+  const beforeCost = params.stepBeforeCostUsd ?? originalMonthlyCostUsd;
+  const incremental = beforeCost - optimizedMonthlyCostUsd;
+  const contributionBreakdown: OptimizationContributionStep[] = [
+    ...priorSteps,
+    {
+      stepOrder: priorSteps.length + 1,
+      strategyName: "Batch Processing",
+      costBeforeUsd: beforeCost,
+      costAfterUsd: optimizedMonthlyCostUsd,
+      incrementalSavingsUsd: incremental,
+      incrementalSavingsPercent: calculateSavingsPercent(
+        originalMonthlyCostUsd,
+        incremental
+      ),
+    },
+  ];
+
   return {
     scenarioId,
     strategyType,
@@ -242,6 +281,7 @@ export function evaluateBatchScenario(params: {
       originalMonthlyCostUsd,
       monthlySavingsUsd
     ),
+    contributionBreakdown,
     evidenceStatus: targetModel.taskQualityProfiles[input.taskType].evidenceStatus,
     assessmentConfidence:
       targetModel.taskQualityProfiles[input.taskType].assessmentConfidence,

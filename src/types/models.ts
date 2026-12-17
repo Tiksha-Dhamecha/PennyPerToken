@@ -99,7 +99,11 @@ export interface ModelRecord {
   commercialTier: CommercialTier;
   availabilityStatus: AvailabilityStatus;
   contextWindow: number;
+  /** Independent maximum input token limit when published separately from contextWindow. */
+  maxInputTokens?: number | null;
   maxOutputTokens: number | null;
+  /** Whether input + output tokens share the same contextWindow budget (default true). */
+  sharedContextWindow?: boolean;
   capabilities: ModelCapabilities;
   taskQualityProfiles: Record<TaskType, TaskQualityProfile>;
   pricingVersions: PricingVersion[];

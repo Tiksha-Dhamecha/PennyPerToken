@@ -34,7 +34,8 @@ export const DEEPSEEK_MODELS: ModelRecord[] = [
     commercialTier: "flagship",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 393_216,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text"],
       outputModalities: ["text"],
@@ -171,7 +172,8 @@ export const DEEPSEEK_MODELS: ModelRecord[] = [
     commercialTier: "efficient",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 393_216,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text", "image"],
       outputModalities: ["text"],

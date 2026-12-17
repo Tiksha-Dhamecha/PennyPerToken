@@ -10,8 +10,12 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
-import { computeTrafficSegment, resolveCachedPrefixTokens } from "./baseline";
-import { buildUnavailableScenario } from "./caching";
+import { computeTrafficSegment } from "./baseline";
+import { resolveCacheAssumptions } from "./cache-assumptions";
+import {
+  buildSingleStepContribution,
+  buildUnavailableScenario,
+} from "./caching";
 import type { ValidatedWorkload } from "./validation";
 
 /**
@@ -58,7 +62,8 @@ export function evaluateOffPeakScenario(params: {
     targetModel.id,
     input.reportPricingDate,
     perRequestInputTokensForTier,
-    "off_peak"
+    "off_peak",
+    [targetModel]
   );
   if (!offPeakPricingRes.ok) {
     return buildUnavailableScenario({
@@ -85,15 +90,23 @@ export function evaluateOffPeakScenario(params: {
   const existingCacheFrac = percentToFraction(
     input.existingCacheUsagePercent ?? 0
   );
-  const prefixTokens = resolveCachedPrefixTokens(input);
-  const hitFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheHitRatePercent ?? 100)
-      : 0;
-  const writeFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheWriteRatePercent ?? 0)
-      : 0;
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing: offPeakPricingRes.value.cachePricing,
+    cacheUsageFraction: existingCacheFrac,
+  });
+
+  if (!cacheResolved.ok) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: cacheResolved.status,
+      reason: cacheResolved.reason,
+    });
+  }
 
   const offPeakMeta = offPeakPricingRes.value.offPeakPricing;
   const assumptions = [
@@ -103,6 +116,7 @@ export function evaluateOffPeakScenario(params: {
     assumptions.push(offPeakMeta.holidayRules);
   }
 
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
   const traces: CalculationTrace[] = [];
   const segments = [
     {
@@ -130,10 +144,14 @@ export function evaluateOffPeakScenario(params: {
       : []),
   ];
 
+  let storageBilled = false;
   for (const seg of segments) {
     if (seg.requests <= 0) {
       continue;
     }
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model: targetModel,
@@ -144,11 +162,12 @@ export function evaluateOffPeakScenario(params: {
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: existingCacheFrac,
-      cachedPrefixTokensPerRequest: prefixTokens,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
     if (!segRes.ok) {
@@ -161,6 +180,9 @@ export function evaluateOffPeakScenario(params: {
         status: "unavailable",
         reason: segRes.missingRequirements.join("; "),
       });
+    }
+    if (existingCacheFrac > 0 && cacheResolved.prefixTokensPerRequest > 0) {
+      storageBilled = true;
     }
     traces.push(segRes.trace);
   }
@@ -197,6 +219,11 @@ export function evaluateOffPeakScenario(params: {
     savingsPercent: calculateSavingsPercent(
       originalMonthlyCostUsd,
       monthlySavingsUsd
+    ),
+    contributionBreakdown: buildSingleStepContribution(
+      "Off-Peak Scheduling",
+      originalMonthlyCostUsd,
+      optimizedMonthlyCostUsd
     ),
     evidenceStatus: targetModel.taskQualityProfiles[input.taskType].evidenceStatus,
     assessmentConfidence:

@@ -141,7 +141,8 @@ export const ANTHROPIC_MODELS: ModelRecord[] = [
     commercialTier: "flagship",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 128_000,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],
@@ -237,7 +238,8 @@ export const ANTHROPIC_MODELS: ModelRecord[] = [
     commercialTier: "advanced",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 128_000,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],
@@ -333,7 +335,8 @@ export const ANTHROPIC_MODELS: ModelRecord[] = [
     commercialTier: "balanced",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 128_000,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],
@@ -429,7 +432,8 @@ export const ANTHROPIC_MODELS: ModelRecord[] = [
     commercialTier: "economy",
     availabilityStatus: "generally_available",
     contextWindow: 1_000_000,
-    maxOutputTokens: null,
+    maxOutputTokens: 128_000,
+    sharedContextWindow: true,
     capabilities: {
       inputModalities: ["text", "image", "pdf"],
       outputModalities: ["text"],

@@ -182,6 +182,17 @@ export function evaluateModelEligibility(
     );
   }
 
+  if (
+    criteria.requiredInputTokens !== undefined &&
+    model.maxInputTokens !== undefined &&
+    model.maxInputTokens !== null &&
+    criteria.requiredInputTokens > model.maxInputTokens
+  ) {
+    reasons.push(
+      `Required input tokens (${criteria.requiredInputTokens}) exceed maxInputTokens (${model.maxInputTokens}).`
+    );
+  }
+
   if (criteria.requiredOutputTokens !== undefined) {
     if (model.maxOutputTokens === null) {
       reasons.push(
@@ -192,6 +203,18 @@ export function evaluateModelEligibility(
         `Required output tokens (${criteria.requiredOutputTokens}) exceed maxOutputTokens (${model.maxOutputTokens}).`
       );
     }
+  }
+
+  if (
+    criteria.requiredInputTokens !== undefined &&
+    criteria.requiredOutputTokens !== undefined &&
+    model.sharedContextWindow !== false &&
+    criteria.requiredInputTokens + criteria.requiredOutputTokens >
+      model.contextWindow
+  ) {
+    reasons.push(
+      `Combined input (${criteria.requiredInputTokens}) + output (${criteria.requiredOutputTokens}) tokens exceed shared contextWindow (${model.contextWindow}).`
+    );
   }
 
   if (

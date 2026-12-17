@@ -8,11 +8,13 @@ export * from "./aggregation";
 export * from "./arithmetic";
 export * from "./baseline";
 export * from "./batch";
+export * from "./cache-assumptions";
 export * from "./caching";
 export * from "./constants";
 export * from "./model-switch";
 export * from "./off-peak";
 export * from "./recommendations";
+export * from "./routing";
 export * from "./scenarios";
 export * from "./validation";
 

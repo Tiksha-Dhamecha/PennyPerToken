@@ -1,7 +1,6 @@
 import { getApplicablePricing, type ApplicablePricing } from "@/lib/models";
 import type {
   CalculationTrace,
-  CostEngineWorkloadInput,
   ModelRecord,
   ServiceTier,
   WorkloadBaselineResult,
@@ -12,6 +11,7 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
+import { resolveCacheAssumptions } from "./cache-assumptions";
 import type { ValidatedWorkload } from "./validation";
 
 export interface SegmentComputeResult {
@@ -65,7 +65,6 @@ export function resolveCacheWriteRate(
   const writeMap = pricing.effectiveCacheWritePerMillionByTtl;
   const availableTtls = Object.keys(writeMap);
 
-  // If Gemini 4 batch is exempt from write fee, writeMap is empty
   if (
     serviceTier === "batch" &&
     pricing.cachePricing.batchCompatibility === "exempt_from_write_fee"
@@ -110,8 +109,22 @@ export function resolveCacheWriteRate(
 }
 
 /**
+ * Aligns a cacheable prefix to provider block-size requirements (e.g. OpenAI 128-token
+ * increments, Mistral 64-token blocks). Trailing unaligned tokens remain ordinary input.
+ */
+export function alignPrefixToProviderBlocks(
+  prefixTokens: number,
+  blockSizeTokens: number | null
+): number {
+  if (!blockSizeTokens || blockSizeTokens <= 1) {
+    return prefixTokens;
+  }
+  return Math.floor(prefixTokens / blockSizeTokens) * blockSizeTokens;
+}
+
+/**
  * Computes a single mutually-exclusive traffic segment (standard, batch, or off_peak)
- * with optional caching token partitioning.
+ * with strict cache-token accounting invariants and provider-specific block alignment.
  */
 export function computeTrafficSegment(params: {
   segmentLabel: string;
@@ -128,6 +141,7 @@ export function computeTrafficSegment(params: {
   cacheWriteRateFraction: number;
   cacheTtl?: string;
   cacheStorageHoursPerMonth?: number;
+  billCacheStorage?: boolean;
   extraAssumptions?: string[];
 }): SegmentResult {
   const pricingRes = getApplicablePricing(
@@ -149,6 +163,15 @@ export function computeTrafficSegment(params: {
   const totalInputTokens = params.requests * params.avgInputTokens;
   const outputTokens = params.requests * params.avgOutputTokens;
 
+  if (!Number.isFinite(totalInputTokens) || !Number.isFinite(outputTokens)) {
+    return {
+      ok: false,
+      missingRequirements: [
+        "Non-finite token count encountered during segment calculation.",
+      ],
+    };
+  }
+
   let cacheReadTokens = 0;
   let cacheWriteTokens = 0;
   let ordinaryInputTokens = totalInputTokens;
@@ -166,6 +189,18 @@ export function computeTrafficSegment(params: {
     params.cachedPrefixTokensPerRequest > 0 &&
     params.requests > 0
   ) {
+    if (
+      params.cacheHitRateFraction + params.cacheWriteRateFraction >
+      1 + 1e-9
+    ) {
+      return {
+        ok: false,
+        missingRequirements: [
+          `Inconsistent cache partition: hit (${(params.cacheHitRateFraction * 100).toFixed(2)}%) + write (${(params.cacheWriteRateFraction * 100).toFixed(2)}%) exceeds 100%.`,
+        ],
+      };
+    }
+
     if (pricing.cachePricing.supportStatus !== "supported") {
       return {
         ok: false,
@@ -190,17 +225,34 @@ export function computeTrafficSegment(params: {
         `Prefix (${params.cachedPrefixTokensPerRequest} tokens) is below minimum cacheable threshold (${minTokens} tokens) for "${params.model.id}"; billed at ordinary input rate.`
       );
     } else {
+      const alignedPrefix = alignPrefixToProviderBlocks(
+        params.cachedPrefixTokensPerRequest,
+        pricing.cachePricing.blockSizeTokens
+      );
+      if (alignedPrefix < params.cachedPrefixTokensPerRequest) {
+        assumptions.push(
+          `Prefix (${params.cachedPrefixTokensPerRequest} tokens) aligned to ${alignedPrefix} tokens using ${pricing.cachePricing.blockSizeTokens}-token cache blocks; trailing ${params.cachedPrefixTokensPerRequest - alignedPrefix} tokens billed as ordinary input.`
+        );
+      }
+
       const eligiblePrefixPool =
-        params.requests *
-        params.cacheUsageFraction *
-        params.cachedPrefixTokensPerRequest;
+        params.requests * params.cacheUsageFraction * alignedPrefix;
 
       cacheReadTokens = eligiblePrefixPool * params.cacheHitRateFraction;
       cacheWriteTokens = eligiblePrefixPool * params.cacheWriteRateFraction;
-      ordinaryInputTokens = Math.max(
-        0,
-        totalInputTokens - cacheReadTokens - cacheWriteTokens
-      );
+      ordinaryInputTokens = totalInputTokens - cacheReadTokens - cacheWriteTokens;
+
+      if (ordinaryInputTokens < -1e-6) {
+        return {
+          ok: false,
+          missingRequirements: [
+            `Cache-token accounting invariant violated: cacheReadTokens (${cacheReadTokens}) + cacheWriteTokens (${cacheWriteTokens}) exceeds totalInputTokens (${totalInputTokens}).`,
+          ],
+        };
+      }
+      if (ordinaryInputTokens < 0) {
+        ordinaryInputTokens = 0;
+      }
 
       cacheReadCostUsd = calculateTokenCostUsd(
         cacheReadTokens,
@@ -224,13 +276,11 @@ export function computeTrafficSegment(params: {
         }
         effectiveWriteRate = writeInfo.ratePerMillion;
         if (writeInfo.isReplacement) {
-          // Replacement pricing: charge write rate once, NOT ordinary input + write rate
           cacheWriteCostUsd = calculateTokenCostUsd(
             cacheWriteTokens,
             writeInfo.ratePerMillion
           );
         } else {
-          // Surcharge-based or zero-extra-write-fee: standard input + surcharge
           cacheWriteCostUsd = calculateTokenCostUsd(
             cacheWriteTokens,
             pricing.effectivePricing.inputPerMillion + writeInfo.ratePerMillion
@@ -238,8 +288,8 @@ export function computeTrafficSegment(params: {
         }
       }
 
-      // Explicit storage cost if applicable
       const storageRate = pricing.cachePricing.storagePerMillionTokensPerHour;
+      const shouldBillStorage = params.billCacheStorage !== false;
       if (storageRate === null && params.cacheStorageHoursPerMonth) {
         return {
           ok: false,
@@ -248,7 +298,7 @@ export function computeTrafficSegment(params: {
           ],
         };
       }
-      if (storageRate !== null && storageRate > 0) {
+      if (shouldBillStorage && storageRate !== null && storageRate > 0) {
         if (params.cacheStorageHoursPerMonth === undefined) {
           return {
             ok: false,
@@ -258,7 +308,7 @@ export function computeTrafficSegment(params: {
           };
         }
         cachedStorageTokenHours =
-          params.cachedPrefixTokensPerRequest * params.cacheStorageHoursPerMonth;
+          alignedPrefix * params.cacheStorageHoursPerMonth;
         cacheStorageCostUsd = calculateStorageCostUsd(
           cachedStorageTokenHours,
           storageRate
@@ -282,6 +332,15 @@ export function computeTrafficSegment(params: {
     cacheStorageCostUsd,
     outputCostUsd,
   ]);
+
+  if (!Number.isFinite(totalMonthlyCostUsd)) {
+    return {
+      ok: false,
+      missingRequirements: [
+        "Non-finite monetary total encountered during segment calculation.",
+      ],
+    };
+  }
 
   return {
     ok: true,
@@ -329,22 +388,6 @@ export function computeTrafficSegment(params: {
 }
 
 /**
- * Resolves per-request cached prefix tokens from explicit cachedPrefixTokens
- * or repeatedInputPrefixPercent.
- */
-export function resolveCachedPrefixTokens(
-  input: CostEngineWorkloadInput
-): number {
-  if (input.cachedPrefixTokens !== undefined) {
-    return input.cachedPrefixTokens;
-  }
-  const repeatedFraction = percentToFraction(
-    input.repeatedInputPrefixPercent ?? 0
-  );
-  return input.avgInputTokens * repeatedFraction;
-}
-
-/**
  * Calculates both the current actual monthly baseline (respecting existing
  * caching, batch, and off-peak usage) and the hypothetical unoptimized standard baseline.
  */
@@ -354,7 +397,6 @@ export function calculateWorkloadBaseline(
   const { input, model, perRequestInputTokensForTier, fractionalTokenAssumptions } =
     validated;
 
-  // 1. Hypothetical completely unoptimized standard-rate baseline
   const unoptimizedRes = computeTrafficSegment({
     segmentLabel: "Unoptimized Standard Baseline",
     model,
@@ -385,7 +427,6 @@ export function calculateWorkloadBaseline(
     };
   }
 
-  // 2. Current actual baseline (partitioned into existing batch, off-peak, standard)
   const existingBatchFrac = percentToFraction(
     input.existingBatchUsagePercent ?? 0
   );
@@ -396,19 +437,52 @@ export function calculateWorkloadBaseline(
     0,
     1 - existingBatchFrac - existingOffPeakFrac
   );
-
   const existingCacheFrac = percentToFraction(
     input.existingCacheUsagePercent ?? 0
   );
-  const cachedPrefixTokensPerRequest = resolveCachedPrefixTokens(input);
-  const hitFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheHitRatePercent ?? 100)
-      : 0;
-  const writeFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheWriteRatePercent ?? 0)
-      : 0;
+
+  const stdPricingRes = getApplicablePricing(
+    model.id,
+    input.reportPricingDate,
+    perRequestInputTokensForTier,
+    "standard",
+    [model]
+  );
+  if (!stdPricingRes.ok) {
+    return {
+      workloadId: input.id,
+      status: "unavailable",
+      currentMonthlyCostUsd: null,
+      unoptimizedStandardMonthlyCostUsd:
+        unoptimizedRes.trace.costs.totalMonthlyCostUsd,
+      traces: [],
+      unoptimizedTrace: unoptimizedRes.trace,
+      missingRequirements: [stdPricingRes.error.message],
+      assumptions: [...fractionalTokenAssumptions],
+      warnings: [],
+    };
+  }
+
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing: stdPricingRes.value.cachePricing,
+    cacheUsageFraction: existingCacheFrac,
+  });
+
+  if (!cacheResolved.ok) {
+    return {
+      workloadId: input.id,
+      status: "incomplete",
+      currentMonthlyCostUsd: null,
+      unoptimizedStandardMonthlyCostUsd:
+        unoptimizedRes.trace.costs.totalMonthlyCostUsd,
+      traces: [],
+      unoptimizedTrace: unoptimizedRes.trace,
+      missingRequirements: [cacheResolved.reason],
+      assumptions: [...fractionalTokenAssumptions],
+      warnings: [],
+    };
+  }
 
   const segments: { label: string; tier: ServiceTier; fraction: number }[] = [];
   if (existingBatchFrac > 0) {
@@ -433,18 +507,28 @@ export function calculateWorkloadBaseline(
     });
   }
 
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
   const traces: CalculationTrace[] = [];
   const missingRequirements: string[] = [];
   const warnings: string[] = [];
-  const assumptions: string[] = [...fractionalTokenAssumptions];
+  const assumptions: string[] = [
+    ...fractionalTokenAssumptions,
+    ...cacheResolved.assumptions,
+  ];
 
-  if (existingCacheFrac > 0 && input.cacheHitRatePercent === undefined) {
+  if (segments.length > 1 && existingCacheFrac > 0) {
     assumptions.push(
-      "Existing cache usage assumed 100% cache-hit rate on cached prefix because cacheHitRatePercent was not specified."
+      cacheInstanceMode === "shared"
+        ? "Cache storage billed once for a shared cache instance across traffic segments."
+        : "Cache storage billed separately per cached traffic segment."
     );
   }
 
+  let storageBilled = false;
   for (const seg of segments) {
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model,
@@ -455,17 +539,21 @@ export function calculateWorkloadBaseline(
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: existingCacheFrac,
-      cachedPrefixTokensPerRequest,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
 
     if (!segRes.ok) {
       missingRequirements.push(...segRes.missingRequirements);
     } else {
+      if (existingCacheFrac > 0 && cacheResolved.prefixTokensPerRequest > 0) {
+        storageBilled = true;
+      }
       traces.push(segRes.trace);
       warnings.push(...segRes.warnings);
     }

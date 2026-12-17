@@ -13,10 +13,13 @@ export type OptimizationStrategyType =
   | "caching"
   | "batch"
   | "off_peak"
+  | "routing"
   | "model_switch_plus_caching"
   | "model_switch_plus_batch"
   | "caching_plus_batch"
-  | "model_switch_plus_caching_plus_batch";
+  | "model_switch_plus_caching_plus_batch"
+  | "routing_plus_caching"
+  | "routing_plus_batch";
 
 export interface CostEngineWorkloadInput {
   id: string;
@@ -45,6 +48,15 @@ export interface CostEngineWorkloadInput {
   cacheTtl?: string;
   cacheStorageHoursPerMonth?: number;
   cachedPrefixTokens?: number;
+  /** Whether a single shared cache instance serves all segments ("shared") or each segment maintains a separate cache ("separate"). */
+  cacheInstanceMode?: "shared" | "separate";
+
+  // Request-level routing parameters (easy requests -> smaller model; complex -> current model)
+  /** Percentage (0..100) of monthlyRequests that are easy/routine and eligible for routing to a smaller model. */
+  easyRequestPercent?: number;
+  easyRequestQualityRequirement?: UserQualityRequirement;
+  easyRequestRequireToolCalling?: boolean;
+  easyRequestRequireStructuredOutputs?: boolean;
 
   // Capability & operational constraints
   requireToolCalling?: boolean;
@@ -53,6 +65,8 @@ export interface CostEngineWorkloadInput {
   allowBatchDespiteLatency?: boolean;
   allowedProviders?: ProviderId[];
   assumeConstantTokensAcrossModels?: boolean;
+  /** Explicit acknowledgment that constant token counts are assumed when substituting or routing models. */
+  acknowledgeConstantTokens?: boolean;
 }
 
 export interface TokenQuantitiesTrace {
@@ -123,6 +137,15 @@ export type ScenarioEligibilityStatus =
   | "ineligible"
   | "unavailable";
 
+export interface OptimizationContributionStep {
+  stepOrder: number;
+  strategyName: string;
+  costBeforeUsd: number;
+  costAfterUsd: number;
+  incrementalSavingsUsd: number;
+  incrementalSavingsPercent: number;
+}
+
 export interface OptimizationScenarioResult {
   scenarioId: string;
   strategyType: OptimizationStrategyType;
@@ -130,12 +153,16 @@ export interface OptimizationScenarioResult {
   targetModelId: string;
   targetDisplayName: string;
   targetProvider: ProviderId;
+  /** Secondary model used for easy-request segment when strategy involves request routing. */
+  routedEasyModelId?: string;
   eligibilityStatus: ScenarioEligibilityStatus;
   originalMonthlyCostUsd: number;
   optimizedMonthlyCostUsd: number;
   monthlySavingsUsd: number;
   annualizedSavingsUsd: number;
   savingsPercent: number;
+  /** Step-by-step optimization contribution breakdown summing to total monthlySavingsUsd. */
+  contributionBreakdown: OptimizationContributionStep[];
   evidenceStatus: EvidenceStatus;
   assessmentConfidence: AssessmentConfidence;
   assumptions: string[];

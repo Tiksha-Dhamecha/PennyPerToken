@@ -1,4 +1,8 @@
-import { evaluateModelEligibility, getAllModels } from "@/lib/models";
+import {
+  evaluateModelEligibility,
+  getAllModels,
+  getApplicablePricing,
+} from "@/lib/models";
 import type {
   CalculationTrace,
   CandidateExclusion,
@@ -11,8 +15,12 @@ import {
   percentToFraction,
   sumNumbers,
 } from "./arithmetic";
-import { computeTrafficSegment, resolveCachedPrefixTokens } from "./baseline";
-import { buildUnavailableScenario } from "./caching";
+import { computeTrafficSegment } from "./baseline";
+import { resolveCacheAssumptions } from "./cache-assumptions";
+import {
+  buildSingleStepContribution,
+  buildUnavailableScenario,
+} from "./caching";
 import type { ValidatedWorkload } from "./validation";
 
 /**
@@ -93,6 +101,25 @@ export function evaluateModelSwitchScenario(params: {
   const strategiesUsed = ["Model Substitution"];
   const scenarioId = `model-switch-${targetModel.id}`;
 
+  const stdPricingRes = getApplicablePricing(
+    targetModel.id,
+    input.reportPricingDate,
+    perRequestInputTokensForTier,
+    "standard",
+    [targetModel]
+  );
+  if (!stdPricingRes.ok) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: "unavailable",
+      reason: stdPricingRes.error.message,
+    });
+  }
+
   const existingBatchFrac = percentToFraction(
     input.existingBatchUsagePercent ?? 0
   );
@@ -104,23 +131,29 @@ export function evaluateModelSwitchScenario(params: {
   const existingCacheFrac = percentToFraction(
     input.existingCacheUsagePercent ?? 0
   );
-  const prefixTokens = resolveCachedPrefixTokens(input);
-  const hitFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheHitRatePercent ?? 100)
-      : 0;
-  const writeFrac =
-    existingCacheFrac > 0
-      ? percentToFraction(input.cacheWriteRatePercent ?? 0)
-      : 0;
+  const cacheResolved = resolveCacheAssumptions({
+    input,
+    cachePricing: stdPricingRes.value.cachePricing,
+    cacheUsageFraction: existingCacheFrac,
+  });
 
-  const assumptions: string[] = [];
-  if (input.assumeConstantTokensAcrossModels !== false) {
-    assumptions.push(
-      "Assumes average input and output token counts remain constant after model substitution."
-    );
+  if (!cacheResolved.ok) {
+    return buildUnavailableScenario({
+      scenarioId,
+      strategyType,
+      strategiesUsed,
+      targetModel,
+      originalMonthlyCostUsd,
+      status: cacheResolved.status,
+      reason: cacheResolved.reason,
+    });
   }
 
+  const assumptions: string[] = [
+    "Assumes average input and output token counts remain constant after model substitution.",
+  ];
+
+  const cacheInstanceMode = input.cacheInstanceMode ?? "shared";
   const traces: CalculationTrace[] = [];
   const segments = [
     ...(existingBatchFrac > 0
@@ -152,7 +185,11 @@ export function evaluateModelSwitchScenario(params: {
       : []),
   ];
 
+  let storageBilled = false;
   for (const seg of segments) {
+    const billStorageHere =
+      cacheInstanceMode === "separate" ? true : !storageBilled;
+
     const segRes = computeTrafficSegment({
       segmentLabel: seg.label,
       model: targetModel,
@@ -163,16 +200,16 @@ export function evaluateModelSwitchScenario(params: {
       avgOutputTokens: input.avgOutputTokens,
       perRequestContextTokens: perRequestInputTokensForTier,
       cacheUsageFraction: existingCacheFrac,
-      cachedPrefixTokensPerRequest: prefixTokens,
-      cacheHitRateFraction: hitFrac,
-      cacheWriteRateFraction: writeFrac,
+      cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+      cacheHitRateFraction: cacheResolved.cacheHitFraction,
+      cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
       cacheTtl: input.cacheTtl,
       cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+      billCacheStorage: billStorageHere,
       extraAssumptions: assumptions,
     });
 
     if (!segRes.ok) {
-      // Fallback to standard tier if candidate doesn't support existing batch/off-peak
       if (seg.tier !== "standard") {
         const fallbackRes = computeTrafficSegment({
           segmentLabel: `${seg.label} (Standard Fallback)`,
@@ -184,11 +221,12 @@ export function evaluateModelSwitchScenario(params: {
           avgOutputTokens: input.avgOutputTokens,
           perRequestContextTokens: perRequestInputTokensForTier,
           cacheUsageFraction: existingCacheFrac,
-          cachedPrefixTokensPerRequest: prefixTokens,
-          cacheHitRateFraction: hitFrac,
-          cacheWriteRateFraction: writeFrac,
+          cachedPrefixTokensPerRequest: cacheResolved.prefixTokensPerRequest,
+          cacheHitRateFraction: cacheResolved.cacheHitFraction,
+          cacheWriteRateFraction: cacheResolved.cacheWriteFraction,
           cacheTtl: input.cacheTtl,
           cacheStorageHoursPerMonth: input.cacheStorageHoursPerMonth,
+          billCacheStorage: billStorageHere,
           extraAssumptions: [
             ...assumptions,
             `Target model "${targetModel.id}" does not support "${seg.tier}" tier; evaluated at standard tier.`,
@@ -205,6 +243,9 @@ export function evaluateModelSwitchScenario(params: {
             reason: fallbackRes.missingRequirements.join("; "),
           });
         }
+        if (existingCacheFrac > 0 && cacheResolved.prefixTokensPerRequest > 0) {
+          storageBilled = true;
+        }
         traces.push(fallbackRes.trace);
         continue;
       }
@@ -218,6 +259,9 @@ export function evaluateModelSwitchScenario(params: {
         status: "unavailable",
         reason: segRes.missingRequirements.join("; "),
       });
+    }
+    if (existingCacheFrac > 0 && cacheResolved.prefixTokensPerRequest > 0) {
+      storageBilled = true;
     }
     traces.push(segRes.trace);
   }
@@ -255,6 +299,11 @@ export function evaluateModelSwitchScenario(params: {
     savingsPercent: calculateSavingsPercent(
       originalMonthlyCostUsd,
       monthlySavingsUsd
+    ),
+    contributionBreakdown: buildSingleStepContribution(
+      "Model Substitution",
+      originalMonthlyCostUsd,
+      optimizedMonthlyCostUsd
     ),
     evidenceStatus: profile.evidenceStatus,
     assessmentConfidence: profile.assessmentConfidence,

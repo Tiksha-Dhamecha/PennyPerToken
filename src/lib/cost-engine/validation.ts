@@ -8,11 +8,21 @@ import type {
   CostEngineResult,
   CostEngineWorkloadInput,
   ModelRecord,
+  ProviderId,
 } from "@/types";
 import {
   VALID_QUALITY_REQUIREMENTS,
   VALID_TASK_TYPES,
 } from "./constants";
+
+const VALID_PROVIDERS = new Set<ProviderId>([
+  "openai",
+  "anthropic",
+  "google",
+  "mistral",
+  "deepseek",
+  "together",
+]);
 
 export interface ValidatedWorkload {
   input: CostEngineWorkloadInput;
@@ -26,14 +36,18 @@ function isValidPercent(value: number | undefined): boolean {
   if (value === undefined) {
     return true;
   }
-  return Number.isFinite(value) && value >= 0 && value <= 100;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
 function isValidNonNegativeFinite(value: number | undefined): boolean {
   if (value === undefined) {
     return true;
   }
-  return Number.isFinite(value) && value >= 0;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isValidOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
 }
 
 function validationError(
@@ -85,6 +99,16 @@ export function validateWorkloadInput(
   }
 
   if (
+    workload.easyRequestQualityRequirement !== undefined &&
+    !VALID_QUALITY_REQUIREMENTS.has(workload.easyRequestQualityRequirement)
+  ) {
+    errors.push(
+      `Invalid easyRequestQualityRequirement "${String(workload.easyRequestQualityRequirement)}".`
+    );
+  }
+
+  if (
+    typeof workload.monthlyRequests !== "number" ||
     !Number.isFinite(workload.monthlyRequests) ||
     workload.monthlyRequests < 0
   ) {
@@ -92,6 +116,7 @@ export function validateWorkloadInput(
   }
 
   if (
+    typeof workload.avgInputTokens !== "number" ||
     !Number.isFinite(workload.avgInputTokens) ||
     workload.avgInputTokens < 0
   ) {
@@ -99,10 +124,27 @@ export function validateWorkloadInput(
   }
 
   if (
+    typeof workload.avgOutputTokens !== "number" ||
     !Number.isFinite(workload.avgOutputTokens) ||
     workload.avgOutputTokens < 0
   ) {
     errors.push("avgOutputTokens must be a finite non-negative number.");
+  }
+
+  if (
+    Number.isFinite(workload.monthlyRequests) &&
+    Number.isFinite(workload.avgInputTokens) &&
+    !Number.isFinite(workload.monthlyRequests * workload.avgInputTokens)
+  ) {
+    errors.push("monthlyRequests * avgInputTokens overflows finite range.");
+  }
+
+  if (
+    Number.isFinite(workload.monthlyRequests) &&
+    Number.isFinite(workload.avgOutputTokens) &&
+    !Number.isFinite(workload.monthlyRequests * workload.avgOutputTokens)
+  ) {
+    errors.push("monthlyRequests * avgOutputTokens overflows finite range.");
   }
 
   if (
@@ -123,11 +165,54 @@ export function validateWorkloadInput(
     ["offPeakEligibleRequestPercent", workload.offPeakEligibleRequestPercent],
     ["cacheHitRatePercent", workload.cacheHitRatePercent],
     ["cacheWriteRatePercent", workload.cacheWriteRatePercent],
+    ["easyRequestPercent", workload.easyRequestPercent],
   ];
 
   for (const [field, value] of percentFields) {
     if (!isValidPercent(value)) {
       errors.push(`${field} must be a finite percentage between 0 and 100.`);
+    }
+  }
+
+  const booleanFields: [string, unknown][] = [
+    ["requireToolCalling", workload.requireToolCalling],
+    ["requireStructuredOutputs", workload.requireStructuredOutputs],
+    ["latencySensitive", workload.latencySensitive],
+    ["allowBatchDespiteLatency", workload.allowBatchDespiteLatency],
+    ["assumeConstantTokensAcrossModels", workload.assumeConstantTokensAcrossModels],
+    ["acknowledgeConstantTokens", workload.acknowledgeConstantTokens],
+    ["easyRequestRequireToolCalling", workload.easyRequestRequireToolCalling],
+    [
+      "easyRequestRequireStructuredOutputs",
+      workload.easyRequestRequireStructuredOutputs,
+    ],
+  ];
+
+  for (const [field, value] of booleanFields) {
+    if (!isValidOptionalBoolean(value)) {
+      errors.push(`${field} must be a boolean when provided.`);
+    }
+  }
+
+  if (
+    workload.cacheInstanceMode !== undefined &&
+    workload.cacheInstanceMode !== "shared" &&
+    workload.cacheInstanceMode !== "separate"
+  ) {
+    errors.push(
+      `cacheInstanceMode must be "shared" or "separate" when provided.`
+    );
+  }
+
+  if (workload.allowedProviders !== undefined) {
+    if (!Array.isArray(workload.allowedProviders)) {
+      errors.push("allowedProviders must be an array of provider IDs.");
+    } else {
+      for (const p of workload.allowedProviders) {
+        if (!VALID_PROVIDERS.has(p)) {
+          errors.push(`Invalid provider "${String(p)}" in allowedProviders.`);
+        }
+      }
     }
   }
 
@@ -206,7 +291,6 @@ export function validateWorkloadInput(
     );
   }
 
-  // Conservative integer ceiling for fractional per-request token counts
   const perRequestInputTokensForTier = Math.ceil(workload.avgInputTokens);
   const perRequestOutputTokensForCap = Math.ceil(workload.avgOutputTokens);
   const fractionalTokenAssumptions: string[] = [];
@@ -233,6 +317,17 @@ export function validateWorkloadInput(
   }
 
   if (
+    model.maxInputTokens !== undefined &&
+    model.maxInputTokens !== null &&
+    perRequestInputTokensForTier > model.maxInputTokens
+  ) {
+    return validationError(
+      `avgInputTokens (${perRequestInputTokensForTier}) exceeds "${model.id}" maxInputTokens (${model.maxInputTokens}).`,
+      workload.id
+    );
+  }
+
+  if (
     model.maxOutputTokens !== null &&
     perRequestOutputTokensForCap > model.maxOutputTokens
   ) {
@@ -245,13 +340,24 @@ export function validateWorkloadInput(
     );
   }
 
-  // Validate cacheTTL if provided
+  if (
+    model.sharedContextWindow !== false &&
+    perRequestInputTokensForTier + perRequestOutputTokensForCap >
+      model.contextWindow
+  ) {
+    return validationError(
+      `Combined input (${perRequestInputTokensForTier}) + output (${perRequestOutputTokensForCap}) exceeds "${model.id}" shared contextWindow (${model.contextWindow}).`,
+      workload.id
+    );
+  }
+
   if (workload.cacheTtl !== undefined) {
     const pricingCheck = getApplicablePricing(
       model.id,
       workload.reportPricingDate,
       perRequestInputTokensForTier,
-      "standard"
+      "standard",
+      [model]
     );
     if (pricingCheck.ok) {
       const supportedTtls = pricingCheck.value.cachePricing.supportedTtlValues;
