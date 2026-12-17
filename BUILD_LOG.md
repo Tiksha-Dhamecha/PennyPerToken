@@ -49,3 +49,11 @@ This log records only actual completed development activity, architectural chang
   - Fixed `rag_qa` legacy mapping to `"rag-qa"` instead of `"classification"`.
   - Updated `formatCurrency()` in `src/lib/utils/format.ts` to return `"N/A"` for non-finite values (`NaN`, `Infinity`) instead of `"$0.00"`.
 - **CI Workflow:** Added `.github/workflows/ci.yml` running `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` on Node.js 24.
+
+---
+
+## Phase 3 — Deterministic Cost Engine & Optimization Intelligence
+
+- **Catalogue Verification:** Added OpenAI `>272,000`-token long-context pricing tiers to `gpt-6.2-sol`, `gpt-6.1-terra`, and `gpt-6-luna` (matching `gpt-6.3-astra`'s 2x input/cache and 1.5x output scaling).
+- **Contracts & Architecture:** Added `src/types/cost-engine.ts` and modular engine services (`constants.ts`, `arithmetic.ts`, `validation.ts`, `baseline.ts`, `caching.ts`, `batch.ts`, `off-peak.ts`, `model-switch.ts`, `scenarios.ts`, `recommendations.ts`, `aggregation.ts`) in `src/lib/cost-engine/`.
+- **Testing & Documentation:** Added `tests/unit/cost-engine.test.ts`, `COST_ENGINE.md`, and `TESTS.md`.

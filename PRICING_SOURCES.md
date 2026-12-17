@@ -33,7 +33,7 @@
 | GPT-6.1 Terra | $0.50 | $2.50 | $0.025 | $0.625 | $1.25 |
 | GPT-6 Luna | $0.05 | $0.25 | $0.005 | $0.0625 | $0.125 |
 
-- **Long-Context Threshold (GPT-6.3 Astra):** Crossing `272,000` input tokens (`272,001–1,050,000`, `inclusive_upper_bound`) scales the entire request to long-context rates (`$16.00` input / `$60.00` output / `$0.80` cache read / `$20.00` 30m write / `$40.00` 12h write; batch `$8.00` input / `$30.00` output / `$0.40` cache read; >272k batch cache-write rates remain unverified `null`).
+- **Long-Context Threshold (GPT-6 Family):** Crossing `272,000` input tokens (`272,001–1,050,000`, `inclusive_upper_bound`) scales the entire request across OpenAI GPT-6 models (`2x` input/cache-read/cache-write, `1.5x` output). For `gpt-6.3-astra`: `$16.00` input / `$60.00` output / `$0.80` cache read / `$20.00` 30m write / `$40.00` 12h write (batch `$8.00` input / `$30.00` output / `$0.40` cache read). For `gpt-6.2-sol`: `$4.00/$15.00`; `gpt-6.1-terra`: `$2.00/$7.50`; `gpt-6-luna`: `$0.20/$0.75`. `>272k` batch cache-write rates remain unverified (`null`).
 - **Caching Rules:** Automatic prefix caching; minimum 1,024 tokens (excluding hidden OpenAI system tokens), aligned in 128-token blocks. Cache-write rates are **replacement rates**, not surcharges on top of standard input.
 - **Off-Peak Pricing:** Unsupported.
 

@@ -80,6 +80,67 @@ function createOpenAiBatchPricing(
   };
 }
 
+function createOpenAi272kContextTiers(params: {
+  prefix: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  write30m: number;
+  write12h: number;
+  batchInput: number;
+  batchOutput: number;
+  batchCacheRead: number;
+  batchWrite30m: number;
+  batchWrite12h: number;
+}): ContextPricingTier[] {
+  return [
+    {
+      tierId: `${params.prefix}-short-context`,
+      minimumInputTokens: 0,
+      maximumInputTokens: 272_000,
+      boundaryInterpretation: "inclusive_upper_bound",
+      standardPricing: {
+        inputPerMillion: params.input,
+        outputPerMillion: params.output,
+      },
+      cachePricing: createOpenAiCachePricing(
+        params.cacheRead,
+        params.write30m,
+        params.write12h
+      ),
+      batchPricing: createOpenAiBatchPricing(
+        params.batchInput,
+        params.batchOutput,
+        params.batchCacheRead,
+        params.batchWrite30m,
+        params.batchWrite12h
+      ),
+    },
+    {
+      tierId: `${params.prefix}-long-context`,
+      minimumInputTokens: 272_001,
+      maximumInputTokens: 1_050_000,
+      boundaryInterpretation: "inclusive_upper_bound",
+      standardPricing: {
+        inputPerMillion: params.input * 2,
+        outputPerMillion: params.output * 1.5,
+      },
+      cachePricing: createOpenAiCachePricing(
+        params.cacheRead * 2,
+        params.write30m * 2,
+        params.write12h * 2
+      ),
+      batchPricing: createOpenAiBatchPricing(
+        params.batchInput * 2,
+        params.batchOutput * 1.5,
+        params.batchCacheRead * 2,
+        null,
+        null
+      ),
+    },
+  ];
+}
+
 function createOpenAiPricingVersion(params: {
   modelId: string;
   input: number;
@@ -226,32 +287,19 @@ export const OPENAI_MODELS: ModelRecord[] = [
         batchCacheRead: 0.2,
         batchWrite30m: 5.0,
         batchWrite12h: 10.0,
-        contextPricingTiers: [
-          {
-            tierId: "astra-short-context",
-            minimumInputTokens: 0,
-            maximumInputTokens: 272_000,
-            boundaryInterpretation: "inclusive_upper_bound",
-            standardPricing: {
-              inputPerMillion: 8.0,
-              outputPerMillion: 40.0,
-            },
-            cachePricing: createOpenAiCachePricing(0.4, 10.0, 20.0),
-            batchPricing: createOpenAiBatchPricing(4.0, 20.0, 0.2, 5.0, 10.0),
-          },
-          {
-            tierId: "astra-long-context",
-            minimumInputTokens: 272_001,
-            maximumInputTokens: 1_050_000,
-            boundaryInterpretation: "inclusive_upper_bound",
-            standardPricing: {
-              inputPerMillion: 16.0,
-              outputPerMillion: 60.0,
-            },
-            cachePricing: createOpenAiCachePricing(0.8, 20.0, 40.0),
-            batchPricing: createOpenAiBatchPricing(8.0, 30.0, 0.4, null, null),
-          },
-        ],
+        contextPricingTiers: createOpenAi272kContextTiers({
+          prefix: "astra",
+          input: 8.0,
+          output: 40.0,
+          cacheRead: 0.4,
+          write30m: 10.0,
+          write12h: 20.0,
+          batchInput: 4.0,
+          batchOutput: 20.0,
+          batchCacheRead: 0.2,
+          batchWrite30m: 5.0,
+          batchWrite12h: 10.0,
+        }),
       }),
     ],
     officialModelUrl: OPENAI_MODELS_URL,
@@ -351,6 +399,19 @@ export const OPENAI_MODELS: ModelRecord[] = [
         batchCacheRead: 0.05,
         batchWrite30m: 1.25,
         batchWrite12h: 2.5,
+        contextPricingTiers: createOpenAi272kContextTiers({
+          prefix: "sol",
+          input: 2.0,
+          output: 10.0,
+          cacheRead: 0.1,
+          write30m: 2.5,
+          write12h: 5.0,
+          batchInput: 1.0,
+          batchOutput: 5.0,
+          batchCacheRead: 0.05,
+          batchWrite30m: 1.25,
+          batchWrite12h: 2.5,
+        }),
       }),
     ],
     officialModelUrl: OPENAI_MODELS_URL,
@@ -450,6 +511,19 @@ export const OPENAI_MODELS: ModelRecord[] = [
         batchCacheRead: 0.025,
         batchWrite30m: 0.625,
         batchWrite12h: 1.25,
+        contextPricingTiers: createOpenAi272kContextTiers({
+          prefix: "terra",
+          input: 1.0,
+          output: 5.0,
+          cacheRead: 0.05,
+          write30m: 1.25,
+          write12h: 2.5,
+          batchInput: 0.5,
+          batchOutput: 2.5,
+          batchCacheRead: 0.025,
+          batchWrite30m: 0.625,
+          batchWrite12h: 1.25,
+        }),
       }),
     ],
     officialModelUrl: OPENAI_MODELS_URL,
@@ -549,6 +623,19 @@ export const OPENAI_MODELS: ModelRecord[] = [
         batchCacheRead: 0.005,
         batchWrite30m: 0.0625,
         batchWrite12h: 0.125,
+        contextPricingTiers: createOpenAi272kContextTiers({
+          prefix: "luna",
+          input: 0.1,
+          output: 0.5,
+          cacheRead: 0.01,
+          write30m: 0.125,
+          write12h: 0.25,
+          batchInput: 0.05,
+          batchOutput: 0.25,
+          batchCacheRead: 0.005,
+          batchWrite30m: 0.0625,
+          batchWrite12h: 0.125,
+        }),
       }),
     ],
     officialModelUrl: OPENAI_MODELS_URL,
