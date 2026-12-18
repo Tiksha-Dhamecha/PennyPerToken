@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, RotateCcw, Sparkles, SlidersHorizontal } from "lucide-react";
 import { PageContainer } from "@/components/ui/page-container";
@@ -35,7 +35,7 @@ type InputMode = "split" | "manual";
 export function CalculatorShell() {
   const router = useRouter();
   const idCounterRef = useRef(2);
-  const navTimeoutRef = useRef<number | null>(null);
+  const [isPending, startTransition] = useTransition();
   const [hydrated, setHydrated] = useState(false);
   const [mode, setMode] = useState<InputMode>("split");
   const [intakeText, setIntakeText] = useState("");
@@ -77,21 +77,6 @@ export function CalculatorShell() {
     if (!hydrated) return;
     saveCalculatorDraft(workloads, intakeText);
   }, [hydrated, workloads, intakeText]);
-
-  // Cleanup pending navigation timeout and recover from bfcache restores
-  useEffect(() => {
-    const handlePageShow = () => {
-      setIsSubmitting(false);
-    };
-    window.addEventListener("pageshow", handlePageShow);
-    return () => {
-      window.removeEventListener("pageshow", handlePageShow);
-      if (navTimeoutRef.current !== null) {
-        window.clearTimeout(navTimeoutRef.current);
-        navTimeoutRef.current = null;
-      }
-    };
-  }, []);
 
   const nextIdSuffix = () => {
     const next = idCounterRef.current;
@@ -165,13 +150,9 @@ export function CalculatorShell() {
   };
 
   const handleAnalyze = () => {
-    if (isSubmitting) return;
+    if (isSubmitting || isPending) return;
     setGlobalError(null);
-
-    if (navTimeoutRef.current !== null) {
-      window.clearTimeout(navTimeoutRef.current);
-      navTimeoutRef.current = null;
-    }
+    setIsSubmitting(true);
 
     try {
       const perCardErrors: Record<string, string[]> = {};
@@ -199,7 +180,6 @@ export function CalculatorShell() {
       }
 
       setWorkloadErrors({});
-      setIsSubmitting(true);
 
       const reportRes = generateMultiWorkloadReport(workloads, {
         reportId: `ppt-${Date.now().toString(36)}`,
@@ -207,37 +187,37 @@ export function CalculatorShell() {
       });
 
       if (!reportRes.ok) {
-        setIsSubmitting(false);
         setGlobalError(reportRes.error.message);
         return;
       }
 
       const saved = saveLatestReport(reportRes.value, workloads);
       if (!saved) {
-        setIsSubmitting(false);
         setGlobalError(
           "Unable to save the generated report in browser session storage. Please check storage permissions or free space and try again."
         );
         return;
       }
 
-      router.push("/results");
-
-      // Guard against stalled client-side navigation so the button never stays stuck
-      navTimeoutRef.current = window.setTimeout(() => {
-        navTimeoutRef.current = null;
-        setIsSubmitting(false);
-        setGlobalError(
-          "Navigation to the results page timed out. Your workload inputs are preserved — please click Analyze costs to retry."
-        );
-      }, 8000);
+      startTransition(() => {
+        try {
+          router.push("/results");
+        } catch (navError) {
+          setGlobalError(
+            navError instanceof Error && navError.message
+              ? `Unable to navigate to results: ${navError.message}`
+              : "Unable to navigate to results. Your inputs are preserved — please try again."
+          );
+        }
+      });
     } catch (error) {
-      setIsSubmitting(false);
       setGlobalError(
         error instanceof Error && error.message
           ? `Unable to complete cost analysis: ${error.message}`
           : "An unexpected error occurred while analyzing costs. Your inputs are preserved — please try again."
       );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -391,7 +371,7 @@ export function CalculatorShell() {
 
           <WorkloadSummary
             workloads={workloads}
-            isSubmitting={isSubmitting}
+            isSubmitting={isSubmitting || isPending}
             onAnalyze={handleAnalyze}
           />
         </div>

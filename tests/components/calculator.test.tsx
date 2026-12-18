@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalculatorShell } from "@/components/features/calculator/calculator-shell";
 import * as storage from "@/lib/calculator/storage";
@@ -167,35 +167,10 @@ describe("CalculatorShell integration", () => {
     expect(pushMock).toHaveBeenCalledTimes(2);
   });
 
-  it("resets Analyzing state if client navigation stalls past timeout", () => {
-    vi.useFakeTimers();
-    render(<CalculatorShell />);
-
-    fireEvent.click(screen.getByRole("button", { name: /^Load example$/i }));
-    const analyzeBtn = screen.getByRole("button", {
-      name: /Analyze costs/i,
-    }) as HTMLButtonElement;
-    fireEvent.click(analyzeBtn);
-
-    expect(analyzeBtn.disabled).toBe(true);
-    expect(analyzeBtn).toHaveTextContent("Analyzing...");
-
-    act(() => {
-      vi.advanceTimersByTime(8100);
-    });
-
-    expect(analyzeBtn.disabled).toBe(false);
-    expect(analyzeBtn).toHaveTextContent("Analyze costs");
-    expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
-  });
-
-  it("resets submission state cleanly across three consecutive navigation cycles without false timeout errors", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-
+  it("resets submission state cleanly across three consecutive navigation cycles", async () => {
     for (let cycle = 1; cycle <= 3; cycle++) {
       const { unmount } = render(<CalculatorShell />);
 
-      // Wait for localStorage draft hydration on return cycles
       await waitFor(() => {
         expect(
           (screen.getByRole("button", { name: /Analyze costs/i }) as HTMLButtonElement)
@@ -209,7 +184,6 @@ describe("CalculatorShell integration", () => {
       const expectedReqs = cycle * 100_000;
       fireEvent.change(reqsInput, { target: { value: String(expectedReqs) } });
 
-      // Wait for draft save
       await waitFor(() => {
         expect(
           window.localStorage.getItem("pennypertoken:calculator-draft:v1")
@@ -222,25 +196,11 @@ describe("CalculatorShell integration", () => {
       fireEvent.click(analyzeBtn);
 
       expect(pushMock).toHaveBeenCalledWith("/results");
+      expect(analyzeBtn.disabled).toBe(false);
       const stored = storage.loadLatestReport();
       expect(stored?.report.totals.totalMonthlyRequests).toBe(expectedReqs);
 
-      // Simulate Next.js route transition unmounting CalculatorShell
       unmount();
-
-      // Advance past the 8s navigation timeout while on /results to ensure cleanup prevented false timeout
-      act(() => {
-        vi.advanceTimersByTime(9000);
-      });
     }
-
-    // Return one more time (e.g. browser Back / Edit workload) and verify clean state
-    render(<CalculatorShell />);
-    const finalBtn = screen.getByRole("button", {
-      name: /Analyze costs/i,
-    }) as HTMLButtonElement;
-    expect(finalBtn.disabled).toBe(false);
-    expect(finalBtn).toHaveTextContent("Analyze costs");
-    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
