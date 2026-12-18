@@ -1,36 +1,119 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PennyPerToken
 
-## Getting Started
+**Every token counts.**
 
-First, run the development server:
+PennyPerToken is a deterministic LLM FinOps calculator and cost-optimization engine. It helps engineering teams analyze monthly token spend, evaluate prompt caching, asynchronous batching, off-peak scheduling, request-level routing, and quality-aware model substitutions across six AI providers.
+
+**Production URL:** [https://pennypertoken.onrender.com](https://pennypertoken.onrender.com)
+
+---
+
+## Key Capabilities
+
+- **Verified Versioned Model Catalogue (`19` models across `6` providers):**
+  - **OpenAI:** GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna (including `>272,000`-token long-context tiers, `128`-token cache blocks, and `30m`/`12h` replacement cache writes).
+  - **Anthropic:** Claude Fable 5.2, Claude Opus 5.5, Claude Sonnet 5.5, Claude Haiku 5.5 (`512`-token cache minimum, `5m`/`1h` TTLs, Haiku `100,000`-token long-context cliff, combinable batch + cache).
+  - **Google Gemini (Developer API):** Gemini 4 Carbon, Gemini 4 Neon, Gemini 3.5 Flash-Lite (`4,096`-token minimum, pre/post January 12, 2027 Gemini 4 cache-write versioning, `$1.00/M/hr` explicit cache storage on Flash-Lite).
+  - **Mistral AI:** Mistral Large 4, Mistral Small 4, Ministral 3 (3B) (`64`-token cache blocks via `prompt_cache_key`, 50% batch discount).
+  - **DeepSeek:** DeepSeek V4 Pro, DeepSeek V4.1 Flash (automatic disk KV caching, UTC peak/off-peak scheduling).
+  - **Together AI:** GLM-5.3, Muse Glimmer 30B, Qwen3.5 9B (serverless rates, standard-rate batch execution without unsupported batch discounts).
+- **Deterministic FinOps Cost Engine:**
+  - Mutually exclusive input partitioning (`ordinaryInputTokens + cacheReadTokens + cacheWriteTokens = totalInputTokens`).
+  - Current actual baseline vs. hypothetical unoptimized standard baseline (prevents double-counting existing cache, batch, or off-peak usage).
+  - Request-level model routing (`easyRequestPercent` routed to a smaller eligible model while complex requests stay on the primary model).
+  - Step-by-step `contributionBreakdown` reconciling incremental lever savings to total monthly savings.
+  - Multi-workload aggregation with explicit `complete`, `partial`, and `unavailable` reporting states.
+- **Interactive Frontend & Local Persistence:**
+  - Multi-workload calculator (`/calculator`) with catalogue-driven selectors, quality gates, synchronized percentage sliders, and versioned `localStorage` draft persistence (`pennypertoken:calculator-draft:v1`).
+  - Session-backed results preview (`/results` via `pennypertoken:latest-report:v1`) and live pricing/methodology reference (`/methodology`).
+
+---
+
+## Tech Stack
+
+- **Framework:** Next.js 16 (App Router, Turbopack)
+- **Language:** TypeScript (strict mode)
+- **UI & Styling:** React 19, Tailwind CSS v4, shadcn/ui, Lucide React
+- **Testing:** Vitest, Testing Library (`@testing-library/react`, `@testing-library/jest-dom`), jsdom
+- **CI & Hosting:** GitHub Actions (`.github/workflows/ci.yml`), Render (standard Node.js runtime)
+
+---
+
+## Requirements & Local Setup
+
+- **Node.js:** `24.x` (see `.nvmrc`)
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Verification Commands
 
-## Learn More
+```bash
+npm run typecheck   # TypeScript compiler check (tsc --noEmit)
+npm run lint        # ESLint check
+npm test            # Vitest suite (8 files, 106 tests)
+npm run build       # Production Next.js build
+npm start           # Start production server (binds to PORT or 3000)
+```
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Routes
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Route | Description |
+|---|---|
+| `/` | Landing page with plain-English workload intake transfer and live deterministic example preview. |
+| `/calculator` | Interactive multi-workload calculator with provider/model selectors, quality gates, percentage sliders, advanced settings, and `localStorage` draft persistence. |
+| `/results` | Temporary `sessionStorage`-backed results preview showing baseline spend, optimized spend, annualized savings, incremental lever contributions, and per-workload recommendations. |
+| `/methodology` | Authoritative pricing table across all 19 verified models and 6 providers, task-quality methodology, engine rules, and official source links. |
+| `/reports/[id]` | Dynamic report route shell (database persistence arrives in Phase 5). |
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Project Structure
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```text
+src/
+  app/                    # Next.js App Router pages, layout, global styles, icon
+  components/
+    brand/                # Original PennyPerToken SVG brand mark
+    features/
+      calculator/         # Interactive workload editor, selectors, sliders, summary
+      landing/            # Hero, live engine preview, provider strip, FAQ
+      reports/            # Results summary, comparison charts, workload cards
+    layout/               # SiteHeader, SiteFooter
+    ui/                   # Reusable UI primitives
+  lib/
+    calculator/           # Presets, localStorage draft & sessionStorage report helpers
+    cost-engine/          # Deterministic FinOps engine (baseline, caching, batch, off-peak, routing, aggregation)
+    models/               # Versioned 6-provider catalogue, pricing resolver, quality tiers
+    utils/                # Formatting and className utilities
+  types/                  # Strongly typed domain, pricing, workload, and report contracts
+tests/
+  components/             # Header/footer, calculator, and results integration tests
+  unit/                   # Catalogue, pricing, quality-tier, formatting, and cost-engine tests
+```
+
+---
+
+## Documentation Index
+
+- [PRICING_SOURCES.md](PRICING_SOURCES.md) — Official provider pricing tables, verification dates, effective versions, and unverified fields.
+- [MODEL_TIERS.md](MODEL_TIERS.md) — Task-specific quality classification matrix, eligibility rules, and trade-offs.
+- [COST_ENGINE.md](COST_ENGINE.md) — Accounting formulas, invariants, verified capacities, and worked numerical examples.
+- [TESTS.md](TESTS.md) — Overview of unit and component test suites.
+- [BUILD_LOG.md](BUILD_LOG.md) — Chronological record of completed development activity.
+
+---
+
+## Roadmap (Deferred Phases)
+
+- **Phase 4B:** Live AI-assisted natural-language workload extraction.
+- **Phase 4C:** Full reporting dashboard polish and social-sharing card export.
+- **Phase 5:** PostgreSQL/Supabase persistence for shareable `/reports/[id]` URLs and optional email delivery.

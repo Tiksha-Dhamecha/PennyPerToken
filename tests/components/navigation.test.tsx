@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
@@ -8,22 +8,29 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("SiteHeader", () => {
-  it("renders brand name and primary navigation links", () => {
+  it("renders brand name, primary navigation links, and mobile menu", () => {
     render(<SiteHeader />);
 
     expect(screen.getByText("PennyPerToken")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute(
       "href",
-      "/"
+      "/#how-it-works"
     );
-    expect(screen.getByRole("link", { name: "Calculator" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Model prices" })).toHaveAttribute(
       "href",
-      "/calculator"
+      "/methodology"
     );
-    expect(screen.getByRole("link", { name: "Reports" })).toHaveAttribute(
-      "href",
-      "/reports/sample"
-    );
+    expect(
+      screen.getByRole("link", { name: /Calculate savings/i })
+    ).toHaveAttribute("href", "/calculator");
+
+    const toggle = screen.getByRole("button", {
+      name: "Open navigation menu",
+    });
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("navigation", { name: "Mobile navigation" })
+    ).toBeInTheDocument();
   });
 });
 
@@ -33,7 +40,10 @@ describe("SiteFooter", () => {
 
     expect(screen.getByText("Every token counts.")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Workload Calculator" })
+      screen.getByRole("link", { name: "Model prices & methodology" })
+    ).toHaveAttribute("href", "/methodology");
+    expect(
+      screen.getByRole("link", { name: "Calculate savings" })
     ).toHaveAttribute("href", "/calculator");
   });
 });

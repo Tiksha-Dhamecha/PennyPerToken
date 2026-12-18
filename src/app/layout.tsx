@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     template: "%s | PennyPerToken",
   },
   description:
-    "Analyze LLM API expenses, model token economics, and discover cost-saving opportunities across workloads.",
+    "Deterministic LLM FinOps calculator. Analyze token economics, prompt caching, batching, request routing, and model substitutions across six AI providers.",
 };
 
 export default function RootLayout({
@@ -32,11 +32,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full dark`}
     >
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <Suspense
-          fallback={<div className="h-16 border-b border-border bg-background/95" />}
+          fallback={
+            <div className="h-16 border-b border-border bg-background/90" />
+          }
         >
           <SiteHeader />
         </Suspense>

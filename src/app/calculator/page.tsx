@@ -4,7 +4,7 @@ import { CalculatorShell } from "@/components/features/calculator/calculator-she
 export const metadata: Metadata = {
   title: "Workload Calculator",
   description:
-    "Configure LLM workload parameters and analyze model cost efficiency.",
+    "Configure LLM workloads, token distributions, caching, batching, and request routing to compute deterministic savings.",
 };
 
 export default function CalculatorPage() {

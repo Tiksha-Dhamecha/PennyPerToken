@@ -30,3 +30,11 @@ This log records only actual completed development activity and verification run
 - Implemented request-level routing (`src/lib/cost-engine/routing.ts`) and step-by-step `contributionBreakdown` reconciliation across single and combined scenarios.
 - Strengthened runtime validation for booleans, provider lists, overflow, combined context capacity, `maxInputTokens`, and consistent report pricing dates.
 - Expanded regression tests in `tests/unit/cost-engine.test.ts` and verified with `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+
+### 2026-12-17 — Phase 4A Premium Frontend, Interactive Calculator & Engine Integration
+- Implemented the midnight-violet-gold visual design system (`#080A13`, `#101426`, `#A78BFA`, `#DFC38A`, `#F1EEF9`) in `src/app/globals.css`, original `BrandMark` in `src/components/brand/brand-mark.tsx`, custom `src/app/icon.svg`, and `src/app/not-found.tsx`.
+- Updated `SiteHeader`, `SiteFooter`, and `RootLayout` with Phase 4A navigation (`How it works`, `Model prices`, `Calculate savings`).
+- Redesigned `/` (`HeroSection`, `ExampleReportPreview` powered by live `generateMultiWorkloadReport(EXAMPLE_WORKLOADS)`, `ProviderStrip`, `HowItWorks`, `OptimizationFeatures`, `FaqSection`).
+- Built `/calculator` (`CalculatorShell`, `IntakePanel`, `WorkloadCard`, `ModelSelector`, `QualitySelector`, `PercentageControl`, `AdvancedSettings`, `WorkloadSummary`) with versioned `localStorage` draft persistence (`src/lib/calculator/storage.ts`) and Phase 3.1 validation/engine execution.
+- Built `/results` (`ResultsShell`, `CostSummary`, `CostComparison`, `WorkloadResultCard`) backed by `sessionStorage` and `/methodology` displaying live catalogue pricing and official sources.
+- Added frontend integration tests (`tests/components/calculator.test.tsx`, `tests/components/results.test.tsx`, updated `tests/components/navigation.test.tsx`) and verified `typecheck`, `lint`, `test`, `build`, and local desktop/mobile browser rendering.

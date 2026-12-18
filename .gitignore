@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/.vitest/
+/playwright-report/
+/test-results/
 
 # next.js
 /.next/
@@ -22,7 +25,10 @@
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+*.swp
+.idea/
 
 # debug
 npm-debug.log*
