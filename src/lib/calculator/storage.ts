@@ -147,23 +147,45 @@ export function clearLatestReport(): void {
   }
 }
 
-export function saveIntakeTransfer(text: string): void {
+export interface IntakeTransferPayload {
+  text: string;
+  autoExtract: boolean;
+}
+
+export function saveIntakeTransfer(text: string, autoExtract = false): void {
   if (typeof window === "undefined") return;
   try {
-    window.sessionStorage.setItem(INTAKE_TRANSFER_KEY, text.slice(0, 4000));
+    const payload: IntakeTransferPayload = {
+      text: text.slice(0, 8000),
+      autoExtract,
+    };
+    window.sessionStorage.setItem(
+      INTAKE_TRANSFER_KEY,
+      JSON.stringify(payload)
+    );
   } catch {
     // Ignore storage access errors
   }
 }
 
-export function consumeIntakeTransfer(): string | null {
+export function consumeIntakeTransfer(): IntakeTransferPayload | null {
   if (typeof window === "undefined") return null;
   try {
-    const text = window.sessionStorage.getItem(INTAKE_TRANSFER_KEY);
-    if (text !== null) {
-      window.sessionStorage.removeItem(INTAKE_TRANSFER_KEY);
+    const raw = window.sessionStorage.getItem(INTAKE_TRANSFER_KEY);
+    if (raw === null) return null;
+    window.sessionStorage.removeItem(INTAKE_TRANSFER_KEY);
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (isRecord(parsed) && typeof parsed.text === "string") {
+        return {
+          text: parsed.text,
+          autoExtract: Boolean(parsed.autoExtract),
+        };
+      }
+    } catch {
+      return { text: raw, autoExtract: false };
     }
-    return text;
+    return null;
   } catch {
     return null;
   }

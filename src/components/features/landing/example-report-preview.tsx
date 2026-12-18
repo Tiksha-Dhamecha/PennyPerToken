@@ -44,7 +44,7 @@ export function ExampleReportPreview() {
     return {
       name,
       amount,
-      widthPct: Math.max(8, Math.min(100, shareOfSavings)),
+      widthPct: Math.max(4, Math.min(100, shareOfSavings)),
       sharePct: shareOfSavings,
       isGold: idx % 2 === 1,
     };
@@ -57,7 +57,7 @@ export function ExampleReportPreview() {
           Example workload
         </span>
         <span className="rounded-full border border-border bg-background/60 px-2.5 py-0.5 font-mono text-[11px] text-text-secondary">
-          Live engine output
+          Illustrative example
         </span>
       </div>
 

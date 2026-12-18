@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, RotateCcw, Sparkles, SlidersHorizontal } from "lucide-react";
+import { Plus, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { PageContainer } from "@/components/ui/page-container";
 import {
   generateMultiWorkloadReport,
@@ -11,6 +11,7 @@ import {
 } from "@/lib/cost-engine";
 import {
   createBlankWorkload,
+  DEFAULT_REPORT_PRICING_DATE,
   EXAMPLE_INTAKE_TEXT,
   EXAMPLE_WORKLOADS,
 } from "@/lib/calculator/presets";
@@ -21,20 +22,39 @@ import {
   saveCalculatorDraft,
   saveLatestReport,
 } from "@/lib/calculator/storage";
-import type { CostEngineWorkloadInput } from "@/types";
+import type {
+  CostEngineWorkloadInput,
+  ExtractedWorkloadDraft,
+  IntakeExtractionResponse,
+} from "@/types";
+import { ExtractionDecisionDialog } from "./extraction-decision-dialog";
 import { IntakePanel } from "./intake-panel";
 import { WorkloadCard } from "./workload-card";
 import { WorkloadSummary } from "./workload-summary";
 
 type InputMode = "split" | "manual";
 
+function isDefaultBlankState(list: readonly CostEngineWorkloadInput[]): boolean {
+  if (list.length !== 1) return false;
+  const first = list[0];
+  return (
+    first.id === "workload-1" &&
+    first.name === "New workload" &&
+    first.monthlyRequests === 50_000 &&
+    first.avgInputTokens === 1_500 &&
+    first.avgOutputTokens === 400
+  );
+}
+
 /**
- * Interactive Phase 4A workload calculator with localStorage draft persistence,
- * runtime Phase 3.1 validation, and deterministic cost-engine submission.
+ * Interactive Phase 4B workload calculator combining AI-assisted extraction,
+ * provenance review, localStorage draft persistence, and deterministic cost
+ * calculation with independent loading states.
  */
 export function CalculatorShell() {
   const router = useRouter();
   const idCounterRef = useRef(2);
+  const extractInFlightRef = useRef(false);
   const [isPending, startTransition] = useTransition();
   const [hydrated, setHydrated] = useState(false);
   const [mode, setMode] = useState<InputMode>("split");
@@ -42,15 +62,152 @@ export function CalculatorShell() {
   const [workloads, setWorkloads] = useState<CostEngineWorkloadInput[]>(() => [
     createBlankWorkload("1"),
   ]);
+  const [extractionDrafts, setExtractionDrafts] = useState<
+    Record<string, ExtractedWorkloadDraft>
+  >({});
+  const [pendingExtracted, setPendingExtracted] = useState<
+    ExtractedWorkloadDraft[] | null
+  >(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
+  const [extractionSuccessMessage, setExtractionSuccessMessage] = useState<
+    string | null
+  >(null);
   const [draftStatus, setDraftStatus] = useState<string>(
     "Drafts are saved locally on this device."
   );
   const [confirmReset, setConfirmReset] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
-  const [workloadErrors, setWorkloadErrors] = useState<Record<string, string[]>>(
-    {}
-  );
+  const [workloadErrors, setWorkloadErrors] = useState<
+    Record<string, string[]>
+  >({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const nextIdSuffix = () => {
+    const next = idCounterRef.current;
+    idCounterRef.current += 1;
+    return `${next}`;
+  };
+
+  const applyExtractedDrafts = useCallback(
+    (drafts: ExtractedWorkloadDraft[], strategy: "replace" | "append") => {
+      const mappedWorkloads: CostEngineWorkloadInput[] = [];
+      const metaMap: Record<string, ExtractedWorkloadDraft> = {};
+
+      for (const d of drafts) {
+        const id = `workload-${nextIdSuffix()}`;
+        metaMap[id] = d;
+        mappedWorkloads.push({
+          id,
+          name: d.name,
+          taskType: d.taskType ?? "chat",
+          currentModelId: d.modelResolution.resolvedModelId ?? "gpt-6.2-sol",
+          monthlyRequests: d.monthlyRequests ?? 0,
+          avgInputTokens: d.avgInputTokens ?? 0,
+          avgOutputTokens: d.avgOutputTokens ?? 0,
+          qualityRequirement: d.qualityRequirement ?? "good_enough",
+          reportPricingDate: DEFAULT_REPORT_PRICING_DATE,
+          repeatedInputPrefixPercent: d.repeatedInputPrefixPercent ?? 0,
+          batchEligibleRequestPercent: d.batchEligibleRequestPercent ?? 0,
+          easyRequestPercent: d.easyRequestPercent ?? 0,
+          existingCacheUsagePercent: d.existingCacheUsagePercent ?? 0,
+          existingBatchUsagePercent: d.existingBatchUsagePercent ?? 0,
+          existingOffPeakUsagePercent: d.existingOffPeakUsagePercent ?? 0,
+          cacheHitRatePercent: d.cacheHitRatePercent ?? undefined,
+          cacheWriteRatePercent: d.cacheWriteRatePercent ?? undefined,
+          cacheRefreshesPerMonth: d.cacheRefreshesPerMonth ?? undefined,
+          cacheTtl: d.cacheTtl ?? undefined,
+          cacheStorageHoursPerMonth: d.cacheStorageHoursPerMonth ?? undefined,
+          requireToolCalling: d.requireToolCalling ?? undefined,
+          requireStructuredOutputs: d.requireStructuredOutputs ?? undefined,
+          latencySensitive: d.latencySensitive ?? undefined,
+          acknowledgeConstantTokens: true,
+        });
+      }
+
+      if (strategy === "replace") {
+        setWorkloads(mappedWorkloads);
+        setExtractionDrafts(metaMap);
+      } else {
+        setWorkloads((prev) => [...prev, ...mappedWorkloads]);
+        setExtractionDrafts((prev) => ({ ...prev, ...metaMap }));
+      }
+      setPendingExtracted(null);
+      setGlobalError(null);
+      setExtractionError(null);
+      setWorkloadErrors({});
+      setExtractionSuccessMessage(
+        `Applied ${mappedWorkloads.length} extracted ${
+          mappedWorkloads.length === 1 ? "workload" : "workloads"
+        }. Review highlighted assumptions and missing fields before analyzing.`
+      );
+      setDraftStatus("Extracted workloads loaded for review.");
+    },
+    []
+  );
+
+  const runExtraction = useCallback(
+    async (descriptionText: string, hasExistingNonDefaultWorkloads: boolean) => {
+      if (extractInFlightRef.current) return;
+      const trimmed = descriptionText.trim();
+      if (!trimmed) {
+        setExtractionError("Please enter a workload description first.");
+        return;
+      }
+
+      extractInFlightRef.current = true;
+      setIsExtracting(true);
+      setExtractionError(null);
+      setExtractionSuccessMessage(null);
+
+      try {
+        const response = await fetch("/api/intake", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ description: trimmed }),
+        });
+
+        const payload = (await response.json()) as
+          | IntakeExtractionResponse
+          | { error?: { code?: string; message?: string } };
+
+        if (!response.ok) {
+          const msg =
+            "error" in payload && payload.error?.message
+              ? payload.error.message
+              : "Unable to extract workloads right now. You can enter them manually.";
+          setExtractionError(msg);
+          return;
+        }
+
+        const data = payload as IntakeExtractionResponse;
+        if (
+          data.outcome === "insufficient_or_irrelevant" ||
+          data.workloads.length === 0
+        ) {
+          setExtractionError(
+            data.insufficientReason ??
+              "Could not identify extractable LLM workloads from that description. Please add request volume, model, or task details."
+          );
+          return;
+        }
+
+        if (hasExistingNonDefaultWorkloads) {
+          setPendingExtracted(data.workloads);
+        } else {
+          applyExtractedDrafts(data.workloads, "replace");
+        }
+      } catch {
+        setExtractionError(
+          "Network error while contacting AI extraction service. Your existing workloads are preserved."
+        );
+      } finally {
+        extractInFlightRef.current = false;
+        setIsExtracting(false);
+      }
+    },
+    [applyExtractedDrafts]
+  );
 
   // Hydrate draft & transferred hero intake asynchronously on client mount
   useEffect(() => {
@@ -58,31 +215,36 @@ export function CalculatorShell() {
       const transferred = consumeIntakeTransfer();
       const draft = loadCalculatorDraft();
 
+      let currentWorkloads: CostEngineWorkloadInput[] = [
+        createBlankWorkload("1"),
+      ];
       if (draft && draft.workloads.length > 0) {
+        currentWorkloads = draft.workloads;
         setWorkloads(draft.workloads);
-        setIntakeText(transferred ?? draft.intakeText);
+        setIntakeText(transferred?.text ?? draft.intakeText);
         setDraftStatus("Restored saved draft from this device.");
-      } else if (transferred) {
-        setIntakeText(transferred);
+      } else if (transferred?.text) {
+        setIntakeText(transferred.text);
       }
 
       setHydrated(true);
+
+      if (transferred?.autoExtract && transferred.text.trim()) {
+        void runExtraction(
+          transferred.text,
+          !isDefaultBlankState(currentWorkloads)
+        );
+      }
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [runExtraction]);
 
   // Auto-save draft after hydration
   useEffect(() => {
     if (!hydrated) return;
     saveCalculatorDraft(workloads, intakeText);
   }, [hydrated, workloads, intakeText]);
-
-  const nextIdSuffix = () => {
-    const next = idCounterRef.current;
-    idCounterRef.current += 1;
-    return `${next}`;
-  };
 
   const updateWorkload = (
     id: string,
@@ -98,6 +260,88 @@ export function CalculatorShell() {
       const next = { ...prev };
       delete next[id];
       return next;
+    });
+
+    // Clear missing/unconfirmed flags for fields the user explicitly edits
+    setExtractionDrafts((prev) => {
+      const draft = prev[id];
+      if (!draft) return prev;
+      const nextDraft: ExtractedWorkloadDraft = {
+        ...draft,
+        provenance: { ...draft.provenance },
+        modelResolution: { ...draft.modelResolution },
+      };
+
+      if (patch.currentModelId !== undefined) {
+        nextDraft.modelResolution.resolutionStatus = "resolved";
+        nextDraft.modelResolution.resolvedModelId = patch.currentModelId;
+        nextDraft.modelResolution.warning = null;
+        nextDraft.provenance.model = {
+          status: "explicit",
+          explanation: "Confirmed by user.",
+          confirmed: true,
+        };
+      }
+      if (patch.monthlyRequests !== undefined) {
+        nextDraft.monthlyRequests = patch.monthlyRequests;
+        nextDraft.provenance.monthlyRequests = {
+          status: "explicit",
+          explanation: "Edited by user.",
+          confirmed: true,
+        };
+      }
+      if (patch.avgInputTokens !== undefined) {
+        nextDraft.avgInputTokens = patch.avgInputTokens;
+        nextDraft.provenance.avgInputTokens = {
+          status: "explicit",
+          explanation: "Edited by user.",
+          confirmed: true,
+        };
+      }
+      if (patch.avgOutputTokens !== undefined) {
+        nextDraft.avgOutputTokens = patch.avgOutputTokens;
+        nextDraft.provenance.avgOutputTokens = {
+          status: "explicit",
+          explanation: "Edited by user.",
+          confirmed: true,
+        };
+      }
+      if (patch.taskType !== undefined) {
+        nextDraft.taskType = patch.taskType;
+        nextDraft.provenance.taskType = {
+          status: "explicit",
+          explanation: "Confirmed by user.",
+          confirmed: true,
+        };
+      }
+      if (patch.qualityRequirement !== undefined) {
+        nextDraft.qualityRequirement = patch.qualityRequirement;
+        nextDraft.provenance.qualityRequirement = {
+          status: "explicit",
+          explanation: "Confirmed by user.",
+          confirmed: true,
+        };
+      }
+      return { ...prev, [id]: nextDraft };
+    });
+  };
+
+  const confirmWorkloadAssumptions = (id: string) => {
+    setGlobalError(null);
+    setExtractionDrafts((prev) => {
+      const draft = prev[id];
+      if (!draft) return prev;
+      const updatedProvenance: ExtractedWorkloadDraft["provenance"] = {};
+      for (const [k, v] of Object.entries(draft.provenance)) {
+        updatedProvenance[k] = { ...v, confirmed: true };
+      }
+      return {
+        ...prev,
+        [id]: {
+          ...draft,
+          provenance: updatedProvenance,
+        },
+      };
     });
   };
 
@@ -122,6 +366,11 @@ export function CalculatorShell() {
     if (workloads.length <= 1) return;
     setDraftStatus("Draft saved locally on this device.");
     setWorkloads((prev) => prev.filter((w) => w.id !== id));
+    setExtractionDrafts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setWorkloadErrors((prev) => {
       const next = { ...prev };
       delete next[id];
@@ -131,7 +380,11 @@ export function CalculatorShell() {
 
   const handleLoadExample = () => {
     setGlobalError(null);
+    setExtractionError(null);
+    setExtractionSuccessMessage(null);
     setWorkloadErrors({});
+    setExtractionDrafts({});
+    setPendingExtracted(null);
     setDraftStatus("Loaded example workloads (saved locally).");
     setWorkloads(EXAMPLE_WORKLOADS.map((w) => ({ ...w })));
     if (!intakeText.trim()) {
@@ -143,19 +396,82 @@ export function CalculatorShell() {
     clearCalculatorDraft();
     setGlobalError(null);
     setWorkloadErrors({});
+    setExtractionDrafts({});
+    setPendingExtracted(null);
+    setExtractionError(null);
+    setExtractionSuccessMessage(null);
     setIntakeText("");
     setWorkloads([createBlankWorkload("1")]);
     setConfirmReset(false);
     setDraftStatus("Draft reset.");
   };
 
+  const handleCancelPendingExtraction = () => {
+    setPendingExtracted(null);
+    setExtractionSuccessMessage(null);
+    setExtractionError(null);
+    setDraftStatus("Kept your existing draft.");
+  };
+
   const handleAnalyze = () => {
-    if (isSubmitting || isPending) return;
+    if (isSubmitting || isPending || pendingExtracted !== null) return;
     setGlobalError(null);
     setIsSubmitting(true);
 
     try {
       const perCardErrors: Record<string, string[]> = {};
+
+      // Check AI extraction review gates before running the deterministic engine
+      for (const w of workloads) {
+        const draft = extractionDrafts[w.id];
+        if (draft) {
+          const cardIssues: string[] = [];
+          if (draft.modelResolution.resolutionStatus !== "resolved") {
+            cardIssues.push(
+              draft.modelResolution.warning ??
+                "Please select a supported model from the catalogue."
+            );
+          }
+          if (draft.avgInputTokens === null || w.avgInputTokens <= 0) {
+            cardIssues.push(
+              "Average input tokens per request must be confirmed (> 0) before analysis."
+            );
+          }
+          if (draft.avgOutputTokens === null) {
+            cardIssues.push(
+              "Average output tokens per request must be confirmed before analysis."
+            );
+          }
+          if (draft.monthlyRequests === null || w.monthlyRequests <= 0) {
+            cardIssues.push(
+              "Monthly request volume must be confirmed (> 0) before analysis."
+            );
+          }
+          const unconfirmed = Object.entries(draft.provenance)
+            .filter(
+              ([, entry]) =>
+                (entry.status === "inferred" || entry.status === "suggested") &&
+                !entry.confirmed
+            )
+            .map(([field]) => field);
+          if (unconfirmed.length > 0) {
+            cardIssues.push(
+              `Confirm inferred/suggested assumptions (${unconfirmed.join(", ")}) before calculating.`
+            );
+          }
+          if (cardIssues.length > 0) {
+            perCardErrors[w.id] = cardIssues;
+          }
+        }
+      }
+
+      if (Object.keys(perCardErrors).length > 0) {
+        setWorkloadErrors(perCardErrors);
+        setGlobalError(
+          "Please resolve missing fields and confirm AI-suggested assumptions before analyzing costs."
+        );
+        return;
+      }
 
       for (const w of workloads) {
         const res = validateWorkloadInput(w);
@@ -222,7 +538,7 @@ export function CalculatorShell() {
   };
 
   return (
-    <PageContainer className="py-10 sm:py-14">
+    <PageContainer className="py-10 pb-24 sm:py-14 sm:pb-20">
       <div className="mb-8 flex flex-col justify-between gap-4 border-b border-border/80 pb-6 sm:flex-row sm:items-end">
         <div className="space-y-2">
           <p className="font-mono text-xs uppercase tracking-wider text-primary">
@@ -306,6 +622,16 @@ export function CalculatorShell() {
         </div>
       </div>
 
+      {pendingExtracted && (
+        <ExtractionDecisionDialog
+          pendingWorkloads={pendingExtracted}
+          existingCount={workloads.length}
+          onReplace={() => applyExtractedDrafts(pendingExtracted, "replace")}
+          onAppend={() => applyExtractedDrafts(pendingExtracted, "append")}
+          onCancel={handleCancelPendingExtraction}
+        />
+      )}
+
       {globalError && (
         <div
           role="alert"
@@ -326,9 +652,15 @@ export function CalculatorShell() {
           <div className="lg:col-span-4">
             <IntakePanel
               intakeText={intakeText}
+              isExtracting={isExtracting}
+              extractionError={extractionError}
+              extractionSuccessMessage={extractionSuccessMessage}
               onChangeText={setIntakeText}
+              onExtract={() =>
+                void runExtraction(intakeText, !isDefaultBlankState(workloads))
+              }
               onSwitchToManual={() => setMode("manual")}
-              onLoadExample={handleLoadExample}
+              onLoadExampleDescription={() => setIntakeText(EXAMPLE_INTAKE_TEXT)}
             />
           </div>
         )}
@@ -354,7 +686,7 @@ export function CalculatorShell() {
             </button>
           </div>
 
-          <div className="space-y-6">
+          <div className="space-y-6 pb-6">
             {workloads.map((workload, index) => (
               <WorkloadCard
                 key={workload.id}
@@ -362,6 +694,10 @@ export function CalculatorShell() {
                 index={index}
                 canRemove={workloads.length > 1}
                 errors={workloadErrors[workload.id] ?? []}
+                extractionDraft={extractionDrafts[workload.id]}
+                onConfirmAssumptions={() =>
+                  confirmWorkloadAssumptions(workload.id)
+                }
                 onChange={(patch) => updateWorkload(workload.id, patch)}
                 onDuplicate={() => duplicateWorkload(workload)}
                 onRemove={() => removeWorkload(workload.id)}
@@ -372,6 +708,7 @@ export function CalculatorShell() {
           <WorkloadSummary
             workloads={workloads}
             isSubmitting={isSubmitting || isPending}
+            disabled={pendingExtracted !== null}
             onAnalyze={handleAnalyze}
           />
         </div>

@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Client-side natural-language intake box in the landing hero.
- * Transfers entered text to /calculator without simulating AI extraction.
+ * Transfers entered text to /calculator with explicit auto-extraction intent.
  */
 export function HeroIntake() {
   const router = useRouter();
@@ -20,7 +20,7 @@ export function HeroIntake() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (text.trim()) {
-      saveIntakeTransfer(text.trim());
+      saveIntakeTransfer(text.trim(), true);
     }
     router.push("/calculator");
   };
@@ -62,8 +62,8 @@ export function HeroIntake() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Automated AI extraction arrives in Phase 4B. Continuing transfers your
-        notes into the interactive manual calculator.
+        Descriptions are processed by an external AI extractor (Groq). Do not
+        include API keys, credentials, or sensitive customer data.
       </p>
     </form>
   );

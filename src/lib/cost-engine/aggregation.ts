@@ -179,7 +179,7 @@ export function generateMultiWorkloadReport(
 
   const hypotheticalCommitmentSimulation =
     options.includeHypotheticalCommitmentDiscount &&
-    recommendedTotalMonthlyCostUsd !== null
+      recommendedTotalMonthlyCostUsd !== null
       ? simulateHypotheticalCommitmentDiscount(recommendedTotalMonthlyCostUsd)
       : null;
 

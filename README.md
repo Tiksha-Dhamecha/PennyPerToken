@@ -114,6 +114,5 @@ tests/
 
 ## Roadmap (Deferred Phases)
 
-- **Phase 4B:** Live AI-assisted natural-language workload extraction.
 - **Phase 4C:** Full reporting dashboard polish and social-sharing card export.
 - **Phase 5:** PostgreSQL/Supabase persistence for shareable `/reports/[id]` URLs and optional email delivery.

@@ -63,7 +63,7 @@ export function CostSummary({ totals, completenessStatus }: CostSummaryProps) {
         </p>
         <p className="mt-2 font-mono text-xs text-text-secondary tabular-nums">
           {isComplete && monthlySavings !== null
-            ? `${formatCurrency(monthlySavings)}/mo verified savings`
+            ? `${formatCurrency(monthlySavings)}/mo estimated savings calculated using provider pricing`
             : "Requires complete pricing for all workloads"}
         </p>
       </div>

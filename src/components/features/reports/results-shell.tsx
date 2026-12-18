@@ -7,6 +7,7 @@ import { ArrowLeft, Calculator, Pencil } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import {
+  clearCalculatorDraft,
   loadLatestReport,
   saveCalculatorDraft,
   type StoredReportSession,
@@ -139,6 +140,9 @@ export function ResultsShell() {
 
           <Link
             href="/calculator"
+            onClick={() => {
+              clearCalculatorDraft();
+            }}
             className={cn(
               buttonVariants({ size: "sm" }),
               "h-9 gap-1.5 rounded-full bg-primary px-4 font-medium text-primary-foreground hover:bg-[#C4B5FD]"

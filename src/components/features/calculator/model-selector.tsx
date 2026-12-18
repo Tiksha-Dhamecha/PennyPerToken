@@ -137,8 +137,8 @@ export function ModelSelector({
           </span>
           <span>
             Status:{" "}
-            <strong className="text-success">
-              {currentModel.availabilityStatus.replace("_", " ")}
+            <strong className="text-success capitalize">
+              {currentModel.availabilityStatus.replace(/_/g, " ")}
             </strong>
           </span>
         </div>

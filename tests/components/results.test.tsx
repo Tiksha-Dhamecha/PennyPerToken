@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ResultsShell } from "@/components/features/reports/results-shell";
 import { EXAMPLE_WORKLOADS } from "@/lib/calculator/presets";
-import { saveLatestReport } from "@/lib/calculator/storage";
+import {
+  loadCalculatorDraft,
+  saveCalculatorDraft,
+  saveLatestReport,
+} from "@/lib/calculator/storage";
 import { generateMultiWorkloadReport } from "@/lib/cost-engine";
 
 const pushMock = vi.fn();
@@ -50,6 +54,12 @@ describe("ResultsShell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Edit workload/i }));
     expect(pushMock).toHaveBeenCalledWith("/calculator");
+    expect(loadCalculatorDraft()?.workloads).toHaveLength(2);
+
+    // New calculation clears previous draft for a fresh session
+    saveCalculatorDraft([...EXAMPLE_WORKLOADS], "old notes");
+    fireEvent.click(screen.getByRole("link", { name: /New calculation/i }));
+    expect(loadCalculatorDraft()).toBeNull();
   });
 
   it("handles partial/incomplete reports explicitly without inventing totals", () => {

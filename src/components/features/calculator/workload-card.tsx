@@ -1,9 +1,14 @@
 "use client";
 
 import { useId } from "react";
-import { Copy, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Copy, Trash2 } from "lucide-react";
 import { TASK_TYPE_OPTIONS } from "@/lib/calculator/presets";
-import type { CostEngineWorkloadInput, TaskType } from "@/types";
+import type {
+  CostEngineWorkloadInput,
+  ExtractedWorkloadDraft,
+  FieldProvenanceStatus,
+  TaskType,
+} from "@/types";
 import { AdvancedSettings } from "./advanced-settings";
 import { ModelSelector } from "./model-selector";
 import { PercentageControl } from "./percentage-control";
@@ -14,24 +19,101 @@ interface WorkloadCardProps {
   index: number;
   canRemove: boolean;
   errors: string[];
+  extractionDraft?: ExtractedWorkloadDraft;
+  onConfirmAssumptions?: () => void;
   onChange: (patch: Partial<CostEngineWorkloadInput>) => void;
   onDuplicate: () => void;
   onRemove: () => void;
 }
 
+const PROVENANCE_LABEL: Record<FieldProvenanceStatus, string> = {
+  explicit: "Provided",
+  derived: "Derived",
+  inferred: "Inferred",
+  suggested: "Suggested",
+  missing: "Missing",
+};
+
+const FIELD_DISPLAY_LABELS: Record<string, string> = {
+  model: "Model",
+  currentModelId: "Model",
+  taskType: "Task type",
+  monthlyRequests: "Monthly requests",
+  avgInputTokens: "Avg input tokens",
+  avgOutputTokens: "Avg output tokens",
+  qualityRequirement: "Quality requirement",
+  repeatedInputPrefixPercent: "Repeated prefix",
+  batchEligibleRequestPercent: "Batch eligibility",
+  easyRequestPercent: "Easy-request routing",
+  existingCacheUsagePercent: "Existing cache usage",
+  existingBatchUsagePercent: "Existing batch usage",
+  existingOffPeakUsagePercent: "Existing off-peak usage",
+  cacheHitRatePercent: "Expected cache hit rate",
+  cacheWriteRatePercent: "Cache write rate",
+  latencySensitive: "Latency sensitivity",
+  requireToolCalling: "Tool calling",
+  requireStructuredOutputs: "Structured outputs",
+};
+
+function formatHumanFieldName(field: string): string {
+  return FIELD_DISPLAY_LABELS[field] ?? field;
+}
+
+function formatWorkloadFieldValue(
+  workload: CostEngineWorkloadInput,
+  field: string
+): string | null {
+  switch (field) {
+    case "taskType": {
+      const found = TASK_TYPE_OPTIONS.find((t) => t.value === workload.taskType);
+      return found ? found.label : workload.taskType;
+    }
+    case "monthlyRequests":
+      return `${workload.monthlyRequests.toLocaleString("en-US")}/mo`;
+    case "avgInputTokens":
+      return `${workload.avgInputTokens.toLocaleString("en-US")} tokens`;
+    case "avgOutputTokens":
+      return `${workload.avgOutputTokens.toLocaleString("en-US")} tokens`;
+    case "qualityRequirement":
+      return workload.qualityRequirement.replace(/_/g, " ");
+    case "repeatedInputPrefixPercent":
+      return `${workload.repeatedInputPrefixPercent ?? 0}%`;
+    case "batchEligibleRequestPercent":
+      return `${workload.batchEligibleRequestPercent ?? 0}%`;
+    case "easyRequestPercent":
+      return `${workload.easyRequestPercent ?? 0}%`;
+    case "model":
+    case "currentModelId":
+      return workload.currentModelId;
+    default:
+      return null;
+  }
+}
+
 /**
- * Editable workload card bound directly to CostEngineWorkloadInput.
+ * Editable workload card bound directly to CostEngineWorkloadInput, with
+ * optional AI extraction provenance, clarification prompts, and assumption confirmation.
  */
 export function WorkloadCard({
   workload,
   index,
   canRemove,
   errors,
+  extractionDraft,
+  onConfirmAssumptions,
   onChange,
   onDuplicate,
   onRemove,
 }: WorkloadCardProps) {
   const id = useId();
+
+  const unconfirmedEntries = extractionDraft
+    ? Object.entries(extractionDraft.provenance).filter(
+        ([, entry]) =>
+          (entry.status === "inferred" || entry.status === "suggested") &&
+          !entry.confirmed
+      )
+    : [];
 
   return (
     <article
@@ -81,6 +163,112 @@ export function WorkloadCard({
           </button>
         </div>
       </div>
+
+      {extractionDraft && (
+        <div className="space-y-3 rounded-xl border border-primary/30 bg-surface-elevated/60 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-foreground">
+              AI-extracted workload review
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {Object.entries(extractionDraft.provenance)
+                .slice(0, 6)
+                .map(([field, entry]) => (
+                  <span
+                    key={field}
+                    title={entry.explanation ?? undefined}
+                    className={
+                      entry.status === "missing"
+                        ? "rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 font-mono text-[10px] text-destructive"
+                        : entry.status === "inferred" ||
+                            entry.status === "suggested"
+                          ? "rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 font-mono text-[10px] text-gold"
+                          : "rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary"
+                    }
+                  >
+                    {formatHumanFieldName(field)}: {PROVENANCE_LABEL[entry.status]}
+                  </span>
+                ))}
+            </div>
+          </div>
+
+          {extractionDraft.warnings.length > 0 && (
+            <div className="flex items-start gap-2 rounded-lg border border-gold/40 bg-gold/10 p-2.5 text-gold">
+              <AlertTriangle
+                className="mt-0.5 size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <ul className="list-disc space-y-0.5 pl-4">
+                {extractionDraft.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {extractionDraft.assumptions.length > 0 && (
+            <div className="text-text-secondary">
+              <span className="font-medium text-foreground">Assumptions: </span>
+              {extractionDraft.assumptions.join(" ")}
+            </div>
+          )}
+
+          {extractionDraft.clarificationQuestions.length > 0 && (
+            <div className="text-text-secondary">
+              <span className="font-medium text-foreground">
+                Needs clarification:{" "}
+              </span>
+              {extractionDraft.clarificationQuestions.join(" ")}
+            </div>
+          )}
+
+          {unconfirmedEntries.length > 0 && onConfirmAssumptions && (
+            <div className="space-y-2.5 border-t border-border/60 pt-3">
+              <p className="font-medium text-gold">
+                Review {unconfirmedEntries.length} inferred/suggested{" "}
+                {unconfirmedEntries.length === 1 ? "assumption" : "assumptions"}{" "}
+                before analyzing:
+              </p>
+              <ul className="space-y-1.5 text-xs text-text-secondary">
+                {unconfirmedEntries.map(([field, entry]) => {
+                  const val = formatWorkloadFieldValue(workload, field);
+                  return (
+                    <li
+                      key={field}
+                      className="rounded-lg border border-gold/25 bg-background/60 px-3 py-2"
+                    >
+                      <span className="font-semibold text-foreground">
+                        {formatHumanFieldName(field)}
+                      </span>
+                      {val && (
+                        <span className="ml-1.5 font-mono text-gold">
+                          ({val})
+                        </span>
+                      )}
+                      {entry.explanation && (
+                        <span className="text-text-secondary">
+                          {" "}
+                          &mdash; {entry.explanation}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onConfirmAssumptions}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gold/50 bg-gold/15 px-3.5 text-xs font-semibold text-gold hover:bg-gold/25 cursor-pointer"
+                >
+                  <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                  Confirm assumptions
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {errors.length > 0 && (
         <div

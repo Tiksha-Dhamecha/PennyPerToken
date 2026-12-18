@@ -4,6 +4,7 @@
  * pricing intelligence, and workload extensions.
  */
 
+export * from "./ai-intake";
 export * from "./cost-engine";
 export * from "./models";
 export * from "./pricing";

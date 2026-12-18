@@ -9,6 +9,7 @@ import type { CostEngineWorkloadInput } from "@/types";
 interface WorkloadSummaryProps {
   workloads: readonly CostEngineWorkloadInput[];
   isSubmitting: boolean;
+  disabled?: boolean;
   onAnalyze: () => void;
 }
 
@@ -19,6 +20,7 @@ interface WorkloadSummaryProps {
 export function WorkloadSummary({
   workloads,
   isSubmitting,
+  disabled = false,
   onAnalyze,
 }: WorkloadSummaryProps) {
   const totalRequests = workloads.reduce(
@@ -79,7 +81,7 @@ export function WorkloadSummary({
 
       <button
         type="button"
-        disabled={isSubmitting}
+        disabled={isSubmitting || disabled}
         onClick={onAnalyze}
         className={cn(
           buttonVariants({ size: "lg" }),
