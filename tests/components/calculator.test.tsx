@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalculatorShell } from "@/components/features/calculator/calculator-shell";
-import { loadLatestReport } from "@/lib/calculator/storage";
+import * as storage from "@/lib/calculator/storage";
 
 const pushMock = vi.fn();
 
@@ -16,6 +16,11 @@ describe("CalculatorShell integration", () => {
     window.localStorage.clear();
     window.sessionStorage.clear();
     pushMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("filters models by provider and syncs percentage controls", () => {
@@ -106,10 +111,136 @@ describe("CalculatorShell integration", () => {
 
     expect(pushMock).toHaveBeenCalledWith("/results");
 
-    const stored = loadLatestReport();
+    const stored = storage.loadLatestReport();
     expect(stored).not.toBeNull();
     expect(stored?.report.completenessStatus).toBe("complete");
     expect(stored?.report.totals.totalMonthlyRequests).toBe(240_000);
     expect(stored?.report.totals.totalMonthlySavingsUsd).toBeGreaterThan(0);
+  });
+
+  it("recovers from sessionStorage failure without leaving Analyze costs stuck and allows retry", () => {
+    const saveSpy = vi
+      .spyOn(storage, "saveLatestReport")
+      .mockReturnValueOnce(false);
+
+    render(<CalculatorShell />);
+    fireEvent.click(screen.getByRole("button", { name: /^Load example$/i }));
+
+    const analyzeBtn = screen.getByRole("button", {
+      name: /Analyze costs/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(analyzeBtn);
+
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(analyzeBtn.disabled).toBe(false);
+    expect(analyzeBtn).toHaveTextContent("Analyze costs");
+    expect(screen.getByRole("alert")).toHaveTextContent(/session storage/i);
+    // Inputs remain intact
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+
+    // Retry succeeds once storage works
+    saveSpy.mockRestore();
+    fireEvent.click(analyzeBtn);
+    expect(pushMock).toHaveBeenCalledWith("/results");
+  });
+
+  it("recovers when router.push throws an error and preserves inputs for retry", () => {
+    pushMock.mockImplementationOnce(() => {
+      throw new Error("Navigation aborted");
+    });
+
+    render(<CalculatorShell />);
+    fireEvent.click(screen.getByRole("button", { name: /^Load example$/i }));
+
+    const analyzeBtn = screen.getByRole("button", {
+      name: /Analyze costs/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(analyzeBtn);
+
+    expect(analyzeBtn.disabled).toBe(false);
+    expect(analyzeBtn).toHaveTextContent("Analyze costs");
+    expect(screen.getByRole("alert")).toHaveTextContent(/Navigation aborted/i);
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+
+    // Retry succeeds
+    fireEvent.click(analyzeBtn);
+    expect(pushMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets Analyzing state if client navigation stalls past timeout", () => {
+    vi.useFakeTimers();
+    render(<CalculatorShell />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Load example$/i }));
+    const analyzeBtn = screen.getByRole("button", {
+      name: /Analyze costs/i,
+    }) as HTMLButtonElement;
+    fireEvent.click(analyzeBtn);
+
+    expect(analyzeBtn.disabled).toBe(true);
+    expect(analyzeBtn).toHaveTextContent("Analyzing...");
+
+    act(() => {
+      vi.advanceTimersByTime(8100);
+    });
+
+    expect(analyzeBtn.disabled).toBe(false);
+    expect(analyzeBtn).toHaveTextContent("Analyze costs");
+    expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
+  });
+
+  it("resets submission state cleanly across three consecutive navigation cycles without false timeout errors", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      const { unmount } = render(<CalculatorShell />);
+
+      // Wait for localStorage draft hydration on return cycles
+      await waitFor(() => {
+        expect(
+          (screen.getByRole("button", { name: /Analyze costs/i }) as HTMLButtonElement)
+            .disabled
+        ).toBe(false);
+      });
+
+      const reqsInput = screen.getByLabelText(
+        "Monthly requests"
+      ) as HTMLInputElement;
+      const expectedReqs = cycle * 100_000;
+      fireEvent.change(reqsInput, { target: { value: String(expectedReqs) } });
+
+      // Wait for draft save
+      await waitFor(() => {
+        expect(
+          window.localStorage.getItem("pennypertoken:calculator-draft:v1")
+        ).toContain(String(expectedReqs));
+      });
+
+      const analyzeBtn = screen.getByRole("button", {
+        name: /Analyze costs/i,
+      }) as HTMLButtonElement;
+      fireEvent.click(analyzeBtn);
+
+      expect(pushMock).toHaveBeenCalledWith("/results");
+      const stored = storage.loadLatestReport();
+      expect(stored?.report.totals.totalMonthlyRequests).toBe(expectedReqs);
+
+      // Simulate Next.js route transition unmounting CalculatorShell
+      unmount();
+
+      // Advance past the 8s navigation timeout while on /results to ensure cleanup prevented false timeout
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+    }
+
+    // Return one more time (e.g. browser Back / Edit workload) and verify clean state
+    render(<CalculatorShell />);
+    const finalBtn = screen.getByRole("button", {
+      name: /Analyze costs/i,
+    }) as HTMLButtonElement;
+    expect(finalBtn.disabled).toBe(false);
+    expect(finalBtn).toHaveTextContent("Analyze costs");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

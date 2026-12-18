@@ -35,6 +35,7 @@ type InputMode = "split" | "manual";
 export function CalculatorShell() {
   const router = useRouter();
   const idCounterRef = useRef(2);
+  const navTimeoutRef = useRef<number | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [mode, setMode] = useState<InputMode>("split");
   const [intakeText, setIntakeText] = useState("");
@@ -76,6 +77,21 @@ export function CalculatorShell() {
     if (!hydrated) return;
     saveCalculatorDraft(workloads, intakeText);
   }, [hydrated, workloads, intakeText]);
+
+  // Cleanup pending navigation timeout and recover from bfcache restores
+  useEffect(() => {
+    const handlePageShow = () => {
+      setIsSubmitting(false);
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      if (navTimeoutRef.current !== null) {
+        window.clearTimeout(navTimeoutRef.current);
+        navTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const nextIdSuffix = () => {
     const next = idCounterRef.current;
@@ -149,47 +165,80 @@ export function CalculatorShell() {
   };
 
   const handleAnalyze = () => {
+    if (isSubmitting) return;
     setGlobalError(null);
-    const perCardErrors: Record<string, string[]> = {};
 
-    for (const w of workloads) {
-      const res = validateWorkloadInput(w);
-      if (!res.ok) {
-        perCardErrors[w.id] = res.error.details?.length
-          ? res.error.details
-          : [res.error.message];
-      }
+    if (navTimeoutRef.current !== null) {
+      window.clearTimeout(navTimeoutRef.current);
+      navTimeoutRef.current = null;
     }
 
-    const listCheck = validateWorkloadList(workloads);
-    if (!listCheck.ok) {
-      if (
-        listCheck.error.workloadId &&
-        !perCardErrors[listCheck.error.workloadId]
-      ) {
-        perCardErrors[listCheck.error.workloadId] = [listCheck.error.message];
+    try {
+      const perCardErrors: Record<string, string[]> = {};
+
+      for (const w of workloads) {
+        const res = validateWorkloadInput(w);
+        if (!res.ok) {
+          perCardErrors[w.id] = res.error.details?.length
+            ? res.error.details
+            : [res.error.message];
+        }
       }
-      setWorkloadErrors(perCardErrors);
-      setGlobalError(listCheck.error.message);
-      return;
-    }
 
-    setWorkloadErrors({});
-    setIsSubmitting(true);
+      const listCheck = validateWorkloadList(workloads);
+      if (!listCheck.ok) {
+        if (
+          listCheck.error.workloadId &&
+          !perCardErrors[listCheck.error.workloadId]
+        ) {
+          perCardErrors[listCheck.error.workloadId] = [listCheck.error.message];
+        }
+        setWorkloadErrors(perCardErrors);
+        setGlobalError(listCheck.error.message);
+        return;
+      }
 
-    const reportRes = generateMultiWorkloadReport(workloads, {
-      reportId: `ppt-${Date.now().toString(36)}`,
-      generatedAt: new Date().toISOString(),
-    });
+      setWorkloadErrors({});
+      setIsSubmitting(true);
 
-    if (!reportRes.ok) {
+      const reportRes = generateMultiWorkloadReport(workloads, {
+        reportId: `ppt-${Date.now().toString(36)}`,
+        generatedAt: new Date().toISOString(),
+      });
+
+      if (!reportRes.ok) {
+        setIsSubmitting(false);
+        setGlobalError(reportRes.error.message);
+        return;
+      }
+
+      const saved = saveLatestReport(reportRes.value, workloads);
+      if (!saved) {
+        setIsSubmitting(false);
+        setGlobalError(
+          "Unable to save the generated report in browser session storage. Please check storage permissions or free space and try again."
+        );
+        return;
+      }
+
+      router.push("/results");
+
+      // Guard against stalled client-side navigation so the button never stays stuck
+      navTimeoutRef.current = window.setTimeout(() => {
+        navTimeoutRef.current = null;
+        setIsSubmitting(false);
+        setGlobalError(
+          "Navigation to the results page timed out. Your workload inputs are preserved — please click Analyze costs to retry."
+        );
+      }, 8000);
+    } catch (error) {
       setIsSubmitting(false);
-      setGlobalError(reportRes.error.message);
-      return;
+      setGlobalError(
+        error instanceof Error && error.message
+          ? `Unable to complete cost analysis: ${error.message}`
+          : "An unexpected error occurred while analyzing costs. Your inputs are preserved — please try again."
+      );
     }
-
-    saveLatestReport(reportRes.value, workloads);
-    router.push("/results");
   };
 
   return (
