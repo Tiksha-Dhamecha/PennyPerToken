@@ -78,6 +78,8 @@
   html {
     @apply font-sans antialiased scroll-smooth;
     color-scheme: dark;
+    scroll-padding-top: 5.5rem;
+    scroll-padding-bottom: 7rem;
   }
   body {
     @apply bg-background text-foreground overflow-x-hidden;

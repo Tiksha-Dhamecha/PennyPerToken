@@ -121,6 +121,7 @@ export function CalculatorShell() {
           requireToolCalling: d.requireToolCalling ?? undefined,
           requireStructuredOutputs: d.requireStructuredOutputs ?? undefined,
           latencySensitive: d.latencySensitive ?? undefined,
+          allowedProviders: d.allowedProviders ?? undefined,
           acknowledgeConstantTokens: true,
         });
       }
@@ -538,7 +539,7 @@ export function CalculatorShell() {
   };
 
   return (
-    <PageContainer className="py-10 pb-24 sm:py-14 sm:pb-20">
+    <PageContainer className="py-10 pb-16 sm:py-14 sm:pb-28">
       <div className="mb-8 flex flex-col justify-between gap-4 border-b border-border/80 pb-6 sm:flex-row sm:items-end">
         <div className="space-y-2">
           <p className="font-mono text-xs uppercase tracking-wider text-primary">

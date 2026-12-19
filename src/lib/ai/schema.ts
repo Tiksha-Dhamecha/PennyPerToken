@@ -1,4 +1,9 @@
-import type { RequestCadence, TaskType, UserQualityRequirement } from "@/types";
+import type {
+  ProviderId,
+  RequestCadence,
+  TaskType,
+  UserQualityRequirement,
+} from "@/types";
 import { AiIntakeError } from "./errors";
 
 export interface RawProvenanceItem {
@@ -32,6 +37,7 @@ export interface RawExtractedWorkload {
   requireToolCalling: boolean | null;
   requireStructuredOutputs: boolean | null;
   latencySensitive: boolean | null;
+  allowedProviders: ProviderId[] | null;
   provenance: RawProvenanceItem[];
   clarificationQuestions: string[];
   assumptions: string[];
@@ -61,6 +67,15 @@ const VALID_QUALITY = new Set<string>([
 ]);
 
 const VALID_CADENCE = new Set<string>(["monthly", "daily", "weekly", "unknown"]);
+
+const VALID_PROVIDER_IDS = new Set<string>([
+  "openai",
+  "anthropic",
+  "google",
+  "mistral",
+  "deepseek",
+  "together",
+]);
 
 const VALID_PROVENANCE = new Set<string>([
   "explicit",
@@ -133,6 +148,7 @@ export const GROQ_EXTRACTION_JSON_SCHEMA = {
             "requireToolCalling",
             "requireStructuredOutputs",
             "latencySensitive",
+            "allowedProviders",
             "provenance",
             "clarificationQuestions",
             "assumptions",
@@ -184,6 +200,20 @@ export const GROQ_EXTRACTION_JSON_SCHEMA = {
             requireToolCalling: { type: ["boolean", "null"] },
             requireStructuredOutputs: { type: ["boolean", "null"] },
             latencySensitive: { type: ["boolean", "null"] },
+            allowedProviders: {
+              type: ["array", "null"],
+              items: {
+                type: "string",
+                enum: [
+                  "openai",
+                  "anthropic",
+                  "google",
+                  "mistral",
+                  "deepseek",
+                  "together",
+                ],
+              },
+            },
             provenance: {
               type: "array",
               items: {
@@ -303,6 +333,7 @@ const ALLOWED_WORKLOAD_KEYS = new Set([
   "requireToolCalling",
   "requireStructuredOutputs",
   "latencySensitive",
+  "allowedProviders",
   "provenance",
   "clarificationQuestions",
   "assumptions",
@@ -519,6 +550,32 @@ export function validateRawAiExtractionPayload(
         item.latencySensitive,
         "latencySensitive"
       ),
+      allowedProviders: (() => {
+        if (item.allowedProviders === null || item.allowedProviders === undefined) {
+          return null;
+        }
+        if (!Array.isArray(item.allowedProviders)) {
+          throw new AiIntakeError(
+            "INVALID_STRUCTURED_RESPONSE",
+            'AI returned an invalid "allowedProviders" list.',
+            502
+          );
+        }
+        const valid: ProviderId[] = [];
+        for (const p of item.allowedProviders) {
+          if (typeof p !== "string" || !VALID_PROVIDER_IDS.has(p)) {
+            throw new AiIntakeError(
+              "INVALID_STRUCTURED_RESPONSE",
+              `AI returned an unsupported provider "${String(p)}" in "allowedProviders".`,
+              502
+            );
+          }
+          if (!valid.includes(p as ProviderId)) {
+            valid.push(p as ProviderId);
+          }
+        }
+        return valid.length > 0 ? valid : null;
+      })(),
       provenance,
       clarificationQuestions: assertStringArray(
         item.clarificationQuestions,

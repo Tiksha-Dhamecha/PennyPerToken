@@ -45,7 +45,7 @@ export function WorkloadSummary({
   );
 
   return (
-    <div className="sticky bottom-4 z-20 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface-elevated/95 p-5 shadow-xl shadow-black/40 backdrop-blur-md sm:flex-row sm:items-center">
+    <div className="z-20 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface-elevated/95 p-5 shadow-xl shadow-black/40 backdrop-blur-md sm:sticky sm:bottom-4 sm:flex-row sm:items-center">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
         <div className="flex items-center gap-2 text-foreground">
           <Layers className="size-4 text-primary" aria-hidden="true" />

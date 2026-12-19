@@ -35,9 +35,18 @@ const PROVENANCE_LABEL: Record<FieldProvenanceStatus, string> = {
 };
 
 const FIELD_DISPLAY_LABELS: Record<string, string> = {
+  name: "Workload name",
+  description: "Description",
   model: "Model",
   currentModelId: "Model",
+  rawModelName: "Model name",
+  rawProviderName: "Provider name",
+  provider: "Provider",
+  allowedProviders: "Allowed providers",
   taskType: "Task type",
+  requestCount: "Request count",
+  rawRequestCount: "Request count",
+  requestCadence: "Request cadence",
   monthlyRequests: "Monthly requests",
   avgInputTokens: "Avg input tokens",
   avgOutputTokens: "Avg output tokens",
@@ -50,13 +59,22 @@ const FIELD_DISPLAY_LABELS: Record<string, string> = {
   existingOffPeakUsagePercent: "Existing off-peak usage",
   cacheHitRatePercent: "Expected cache hit rate",
   cacheWriteRatePercent: "Cache write rate",
+  cacheRefreshesPerMonth: "Cache refreshes per month",
+  cacheTtl: "Cache retention (TTL)",
+  cacheStorageHoursPerMonth: "Cache storage hours",
   latencySensitive: "Latency sensitivity",
   requireToolCalling: "Tool calling",
   requireStructuredOutputs: "Structured outputs",
 };
 
 function formatHumanFieldName(field: string): string {
-  return FIELD_DISPLAY_LABELS[field] ?? field;
+  const mapped = FIELD_DISPLAY_LABELS[field];
+  if (mapped) return mapped;
+  const spaced = field
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
 }
 
 function formatWorkloadFieldValue(

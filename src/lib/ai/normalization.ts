@@ -275,7 +275,10 @@ export function normalizeExtractedWorkload(
     requireToolCalling: raw.requireToolCalling,
     requireStructuredOutputs: raw.requireStructuredOutputs,
     latencySensitive: raw.latencySensitive,
-    allowedProviders: null,
+    allowedProviders:
+      raw.allowedProviders && raw.allowedProviders.length > 0
+        ? Array.from(new Set(raw.allowedProviders))
+        : null,
     provenance,
     missingFields,
     clarificationQuestions: Array.from(new Set(clarificationQuestions)),

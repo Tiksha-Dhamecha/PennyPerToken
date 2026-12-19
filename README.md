@@ -25,7 +25,8 @@ PennyPerToken is a deterministic LLM FinOps calculator and cost-optimization eng
   - Multi-workload aggregation with explicit `complete`, `partial`, and `unavailable` reporting states.
 - **Interactive Frontend & Local Persistence:**
   - Multi-workload calculator (`/calculator`) with catalogue-driven selectors, quality gates, synchronized percentage sliders, and versioned `localStorage` draft persistence (`pennypertoken:calculator-draft:v1`).
-  - Session-backed results preview (`/results` via `pennypertoken:latest-report:v1`) and live pricing/methodology reference (`/methodology`).
+  - Session-backed financial dashboard (`/results` via `pennypertoken:latest-report:v1`) with savings waterfall, scenario comparison, deduplicated top 3 alternative models, *How we calculated this* calculation traces, official pricing sources, isolated 20% commitment simulation, JSON/CSV exports, and 1200×630 shareable PNG savings card.
+  - Groq-powered natural-language workload intake (`POST /api/intake`) with strict JSON Schema validation, catalogue-backed model resolution, field provenance tracking, and confirmation dialogs.
 
 ---
 
@@ -57,7 +58,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ```bash
 npm run typecheck   # TypeScript compiler check (tsc --noEmit)
 npm run lint        # ESLint check
-npm test            # Vitest suite (8 files, 106 tests)
+npm test            # Vitest unit & component suite (13 files, 134 tests)
+npm run test:e2e    # Playwright production-build browser E2E suite
 npm run build       # Production Next.js build
 npm start           # Start production server (binds to PORT or 3000)
 ```
@@ -70,7 +72,7 @@ npm start           # Start production server (binds to PORT or 3000)
 |---|---|
 | `/` | Landing page with plain-English workload intake transfer and live deterministic example preview. |
 | `/calculator` | Interactive multi-workload calculator with provider/model selectors, quality gates, percentage sliders, advanced settings, and `localStorage` draft persistence. |
-| `/results` | Temporary `sessionStorage`-backed results preview showing baseline spend, optimized spend, annualized savings, incremental lever contributions, and per-workload recommendations. |
+| `/results` | Phase 4C financial dashboard backed by `sessionStorage` with waterfall breakdown, scenario comparison, top 3 alternative models, calculation traces, official pricing sources, JSON/CSV exports, and shareable 1200×630 PNG card. |
 | `/methodology` | Authoritative pricing table across all 19 verified models and 6 providers, task-quality methodology, engine rules, and official source links. |
 | `/reports/[id]` | Dynamic report route shell (database persistence arrives in Phase 5). |
 
@@ -112,7 +114,4 @@ tests/
 
 ---
 
-## Roadmap (Deferred Phases)
 
-- **Phase 4C:** Full reporting dashboard polish and social-sharing card export.
-- **Phase 5:** PostgreSQL/Supabase persistence for shareable `/reports/[id]` URLs and optional email delivery.

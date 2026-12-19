@@ -65,6 +65,7 @@ function makeBaseRawWorkload(
     requireToolCalling: null,
     requireStructuredOutputs: null,
     latencySensitive: null,
+    allowedProviders: null,
     provenance: [
       { field: "taskType", status: "explicit", explanation: "Customer support" },
       { field: "monthlyRequests", status: "explicit", explanation: "40,000/mo" },
@@ -439,5 +440,40 @@ describe("Phase 4B AI Workload Extraction & Normalization", () => {
     );
     expect(rateLimitedRes.status).toBe(429);
     expect((await rateLimitedRes.json()).error.code).toBe("RATE_LIMIT_EXCEEDED");
+  });
+
+  it("preserves explicit allowedProviders restrictions from AI extraction through workload conversion", async () => {
+    const provider = makeMockProvider({
+      outcome: "extracted",
+      insufficientReason: null,
+      warnings: [],
+      clarificationQuestions: [],
+      workloads: [
+        makeBaseRawWorkload({
+          allowedProviders: ["openai"],
+          provenance: [
+            { field: "taskType", status: "explicit", explanation: "Chat" },
+            { field: "monthlyRequests", status: "explicit", explanation: "40k/mo" },
+            { field: "avgInputTokens", status: "explicit", explanation: "2,400" },
+            { field: "avgOutputTokens", status: "explicit", explanation: "250" },
+            { field: "qualityRequirement", status: "explicit", explanation: "good_enough" },
+            { field: "allowedProviders", status: "explicit", explanation: "OpenAI only" },
+          ],
+        }),
+      ],
+    });
+
+    const response = await extractWorkloadsFromDescription(
+      "We run a support chatbot on GPT-6.2 Sol, 40k/mo, OpenAI only.",
+      { config: BASE_CONFIG, provider }
+    );
+
+    expect(response.workloads).toHaveLength(1);
+    const draft = response.workloads[0];
+    expect(draft.allowedProviders).toEqual(["openai"]);
+
+    const engineWorkload = draftToCostEngineWorkload(draft, "w-openai-only");
+    expect(engineWorkload).not.toBeNull();
+    expect(engineWorkload?.allowedProviders).toEqual(["openai"]);
   });
 });

@@ -19,7 +19,7 @@ test.describe("Calculator submission lifecycle (production build)", () => {
     await analyzeBtn.click();
 
     await page.waitForURL("**/results");
-    await expect(page.getByText("Baseline: $700.00/mo")).toBeVisible();
+    await expect(page.getByText(/Current:\s*\$700\.00\/mo/)).toBeVisible();
 
     // Return via Edit workload
     await page.getByRole("button", { name: /Edit workload/i }).click();
@@ -37,7 +37,7 @@ test.describe("Calculator submission lifecycle (production build)", () => {
     await analyzeBtnCycle2.click();
 
     await page.waitForURL("**/results");
-    await expect(page.getByText("Baseline: $1,400.00/mo")).toBeVisible();
+    await expect(page.getByText(/Current:\s*\$1,400\.00\/mo/)).toBeVisible();
 
     // Return via New calculation link
     await page.getByRole("link", { name: /New calculation/i }).click();
@@ -54,7 +54,7 @@ test.describe("Calculator submission lifecycle (production build)", () => {
     await analyzeBtnCycle3.click();
 
     await page.waitForURL("**/results");
-    await expect(page.getByText("Baseline: $2,100.00/mo")).toBeVisible();
+    await expect(page.getByText(/Current:\s*\$2,100\.00\/mo/)).toBeVisible();
 
     // Browser Back navigation -> calculator remains enabled and interactive
     await page.goBack();

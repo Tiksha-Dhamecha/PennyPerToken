@@ -35,7 +35,8 @@ EXTRACTION RULES:
 4. For nightly/background/offline batch jobs (e.g. "nightly job that classifies tickets"), set batchEligibleRequestPercent=100 (status="inferred") and existingBatchUsagePercent=null unless the user explicitly says they already use a Batch API.
 5. Never set cacheHitRatePercent or cacheWriteRatePercent unless explicitly stated by the user. Repeated prompt percentages map to repeatedInputPrefixPercent.
 6. Preserve the user's exact stated provider and model strings in rawProviderName and rawModelName. Do NOT substitute unknown models with supported ones.
-7. Record provenance entries for key fields ("taskType", "monthlyRequests", "avgInputTokens", "avgOutputTokens", "qualityRequirement", "model", "repeatedInputPrefixPercent", "batchEligibleRequestPercent") using statuses: "explicit", "derived", "inferred", "suggested", or "missing".
+7. If the user explicitly restricts alternatives to specific provider(s) (e.g. "OpenAI only", "must stay on Anthropic", "only OpenAI or Google"), populate allowedProviders with those canonical provider IDs ("openai", "anthropic", "google", "mistral", "deepseek", "together") and mark provenance field "allowedProviders" as "explicit". Otherwise set allowedProviders to null.
+8. Record provenance entries for key fields ("taskType", "monthlyRequests", "avgInputTokens", "avgOutputTokens", "qualityRequirement", "model", "repeatedInputPrefixPercent", "batchEligibleRequestPercent", "allowedProviders") using statuses: "explicit", "derived", "inferred", "suggested", or "missing".
 
 KNOWN CATALOGUE MODELS (for reference only; never invent prices):
 ${catalogueLines}`;
