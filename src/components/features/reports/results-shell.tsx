@@ -1,33 +1,45 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Calculator } from "lucide-react";
+import { AlertTriangle, Calculator, Check, CloudUpload, Link2 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import {
   clearCalculatorDraft,
   clearLatestReport,
   loadLatestReport,
+  markFreshCalculatorRequested,
   saveCalculatorDraft,
   type StoredReportSession,
 } from "@/lib/calculator/storage";
+import { computeCalculationIdentity } from "@/lib/reports/calculation-identity";
 import { selectCommitmentSimulation } from "@/lib/reports/selectors";
 import { cn } from "@/lib/utils";
 import { CommitmentSimulation } from "./commitment-simulation";
 import { CostComparison } from "./cost-comparison";
 import { CostSummary } from "./cost-summary";
+import { LeadCaptureCard } from "./lead-capture-card";
 import { ReportHeader } from "./report-header";
 import { SavingsWaterfall } from "./savings-waterfall";
 import { ShareCardPreview } from "./share-card-preview";
 import { WorkloadResultCard } from "./workload-result-card";
 
 const REPORT_STORAGE_KEY = "pennypertoken:latest-report:v1";
+const PERSIST_TIMEOUT_MS = 15_000;
 
 interface SessionReadResult {
   status: "empty" | "corrupted" | "ready";
   session: StoredReportSession | null;
+}
+
+interface PersistenceRecord {
+  identity: string;
+  status: "saving" | "saved" | "failed";
+  reportId: string | null;
+  publicUrl: string | null;
+  error: string | null;
 }
 
 const subscribeNoop = () => () => {};
@@ -67,8 +79,10 @@ function getServerSnapshot(): SessionReadResult {
 }
 
 /**
- * Interactive Phase 4C financial reporting dashboard backed by sessionStorage.
- * Persistent shareable report URLs and DB storage are out of scope for this phase.
+ * Interactive Phase 5 financial reporting dashboard backed immediately by
+ * sessionStorage, with identity-scoped PostgreSQL persistence that is safe
+ * under React Strict Mode double-effects, rapid calculation switches, and
+ * bounded 15-second timeouts.
  */
 export function ResultsShell() {
   const router = useRouter();
@@ -83,6 +97,156 @@ export function ResultsShell() {
     getServerSnapshot
   );
 
+  const currentIdentity = useMemo(() => {
+    if (readResult.status !== "ready" || !readResult.session) {
+      return null;
+    }
+    return computeCalculationIdentity(
+      readResult.session.workloads,
+      readResult.session.report.reportPricingDate
+    );
+  }, [readResult]);
+
+  const isMountedRef = useRef(false);
+  const activeIdentityRef = useRef<string | null>(null);
+  const activeRequestSeqRef = useRef(0);
+  const persistedIdentityRef = useRef<string | null>(null);
+
+  const [persistenceRecord, setPersistenceRecord] =
+    useState<PersistenceRecord | null>(null);
+  const [copiedForIdentity, setCopiedForIdentity] = useState<string | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Derive active persistence state synchronously by identity so a previous
+  // calculation's reportId/publicUrl/error can never flash or leak across navigations.
+  const activePersistence =
+    currentIdentity && persistenceRecord?.identity === currentIdentity
+      ? persistenceRecord
+      : {
+          identity: currentIdentity ?? "",
+          status: currentIdentity ? ("saving" as const) : ("idle" as const),
+          reportId: null,
+          publicUrl: null,
+          error: null,
+        };
+
+  const persistenceStatus = activePersistence.status;
+  const persistedReportId = activePersistence.reportId;
+  const publicUrl = activePersistence.publicUrl;
+  const persistenceError = activePersistence.error;
+  const copiedLink =
+    Boolean(currentIdentity) && copiedForIdentity === currentIdentity;
+
+  const startPersistenceRequest = useCallback(
+    async (session: StoredReportSession, identity: string, showSaving: boolean) => {
+      persistedIdentityRef.current = identity;
+      activeIdentityRef.current = identity;
+      const requestSeq = activeRequestSeqRef.current + 1;
+      activeRequestSeqRef.current = requestSeq;
+
+      if (showSaving) {
+        setPersistenceRecord({
+          identity,
+          status: "saving",
+          reportId: null,
+          publicUrl: null,
+          error: null,
+        });
+      }
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => {
+        controller.abort();
+      }, PERSIST_TIMEOUT_MS);
+
+      try {
+        const response = await fetch("/api/reports", {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            idempotencyKey: identity,
+            workloads: session.workloads,
+          }),
+        });
+        const data = await response.json();
+        if (
+          !isMountedRef.current ||
+          requestSeq !== activeRequestSeqRef.current ||
+          identity !== activeIdentityRef.current
+        ) {
+          return;
+        }
+        if (!response.ok) {
+          setPersistenceRecord({
+            identity,
+            status: "failed",
+            reportId: null,
+            publicUrl: null,
+            error:
+              data?.error?.message ??
+              "Could not save a shareable report link. Local exports remain available.",
+          });
+          return;
+        }
+        setPersistenceRecord({
+          identity,
+          status: "saved",
+          reportId: data.reportId,
+          publicUrl: data.publicUrl,
+          error: null,
+        });
+      } catch (err) {
+        if (
+          !isMountedRef.current ||
+          requestSeq !== activeRequestSeqRef.current ||
+          identity !== activeIdentityRef.current
+        ) {
+          return;
+        }
+        const isTimeout = err instanceof Error && err.name === "AbortError";
+        setPersistenceRecord({
+          identity,
+          status: "failed",
+          reportId: null,
+          publicUrl: null,
+          error: isTimeout
+            ? "Saving the shareable report link timed out after 15 seconds. Local exports remain available."
+            : "Network error while saving public report link. Local exports remain available.",
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    },
+    []
+  );
+
+  // Trigger persistence when a new calculation identity becomes active.
+  // Safe under React Strict Mode because we guard completion using isMountedRef +
+  // activeIdentityRef + activeRequestSeqRef rather than a per-effect `active` flag
+  // that Strict Mode flips to false before the in-flight HTTP 201 returns.
+  useEffect(() => {
+    activeIdentityRef.current = currentIdentity;
+    if (readResult.status !== "ready" || !readResult.session || !currentIdentity) {
+      return;
+    }
+    if (persistedIdentityRef.current === currentIdentity) {
+      return;
+    }
+    void startPersistenceRequest(readResult.session, currentIdentity, false);
+  }, [readResult, currentIdentity, startPersistenceRequest]);
+
+  const handleRetrySave = () => {
+    if (!readResult.session || !currentIdentity) return;
+    void startPersistenceRequest(readResult.session, currentIdentity, true);
+  };
+
   const handleEditWorkloads = () => {
     if (readResult.session?.workloads) {
       saveCalculatorDraft(readResult.session.workloads, "");
@@ -92,6 +256,22 @@ export function ResultsShell() {
 
   const handleNewCalculation = () => {
     clearCalculatorDraft();
+    clearLatestReport();
+    markFreshCalculatorRequested();
+  };
+
+  const handleCopyPublicLink = async () => {
+    if (!publicUrl || !currentIdentity) return;
+    try {
+      await navigator.clipboard.writeText(publicUrl);
+      const copiedId = currentIdentity;
+      setCopiedForIdentity(copiedId);
+      window.setTimeout(() => {
+        setCopiedForIdentity((prev) => (prev === copiedId ? null : prev));
+      }, 2500);
+    } catch {
+      // Clipboard unavailable
+    }
   };
 
   if (!isClient) {
@@ -139,7 +319,7 @@ export function ResultsShell() {
     );
   }
 
-  if (readResult.status === "empty" || !readResult.session) {
+  if (readResult.status === "empty" || !readResult.session || !currentIdentity) {
     return (
       <PageContainer className="flex min-h-[55vh] flex-col items-center justify-center py-16 text-center">
         <p className="font-mono text-xs uppercase tracking-wider text-primary">
@@ -177,6 +357,81 @@ export function ResultsShell() {
         onEditWorkloads={handleEditWorkloads}
         onNewCalculation={handleNewCalculation}
       />
+
+      {/* Persistence & shareable link bar */}
+      <div
+        role="status"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-background-secondary/80 px-4 py-3 text-xs print:hidden"
+      >
+        <div className="flex items-center gap-2 text-text-secondary">
+          <CloudUpload
+            className={cn(
+              "size-4 shrink-0",
+              persistenceStatus === "saved"
+                ? "text-success"
+                : persistenceStatus === "failed"
+                  ? "text-gold"
+                  : "text-primary"
+            )}
+            aria-hidden="true"
+          />
+          {persistenceStatus === "saving" && (
+            <span>
+              Saving sanitized public snapshot (neutral workload labels, no
+              personal data)...
+            </span>
+          )}
+          {persistenceStatus === "saved" && publicUrl && persistedReportId && (
+            <span>
+              Public snapshot saved:{" "}
+              <Link
+                href={`/reports/${persistedReportId}`}
+                className="font-mono text-primary hover:underline"
+              >
+                {publicUrl}
+              </Link>
+            </span>
+          )}
+          {persistenceStatus === "failed" && (
+            <span>
+              {persistenceError ??
+                "Public link unavailable. Local JSON, CSV, and PNG exports still work."}
+            </span>
+          )}
+          {persistenceStatus === "idle" && (
+            <span>Preparing sanitized public snapshot...</span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {persistenceStatus === "saved" && publicUrl && (
+            <button
+              type="button"
+              onClick={handleCopyPublicLink}
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "h-8 cursor-pointer gap-1.5 rounded-full border-border bg-card px-3 text-xs text-foreground hover:bg-surface-elevated"
+              )}
+            >
+              {copiedLink ? (
+                <Check className="size-3.5 text-success" aria-hidden="true" />
+              ) : (
+                <Link2 className="size-3.5 text-primary" aria-hidden="true" />
+              )}
+              {copiedLink ? "Link copied" : "Copy report link"}
+            </button>
+          )}
+          {persistenceStatus === "failed" && (
+            <button
+              type="button"
+              onClick={handleRetrySave}
+              className="cursor-pointer rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-medium text-gold hover:bg-gold/15"
+            >
+              Retry save
+            </button>
+          )}
+        </div>
+      </div>
 
       {report.completenessStatus !== "complete" && (
         <div
@@ -225,6 +480,15 @@ export function ResultsShell() {
           ))}
         </div>
       </section>
+
+      <LeadCaptureCard
+        key={`${currentIdentity}:${persistedReportId ?? "pending"}`}
+        reportId={persistedReportId}
+        reportUrl={publicUrl}
+        monthlySavingsUsd={report.totals.totalMonthlySavingsUsd}
+        persistenceStatus={persistenceStatus}
+        onRetrySave={handleRetrySave}
+      />
 
       <CommitmentSimulation simulation={commitmentSimulation} />
 

@@ -13,6 +13,7 @@ This log records only actual completed development activity and verification run
   npm test
   npm run build
   ```
+  
 
 ---
 
@@ -48,3 +49,11 @@ This log records only actual completed development activity and verification run
 - Built pure report presentation, selector, export, and share-card modules in `src/lib/reports/` (`presentation.ts`, `selectors.ts`, `export-json.ts`, `export-csv.ts`, `share-card.ts`) with formula-injection-safe CSV export and privacy-preserving 1200×630 SVG/PNG share cards.
 - Upgraded `/results` with `ReportHeader`, `ReportExportActions`, 4-card `CostSummary` (distinguishing existing-discount spend from undiscounted baseline), accessible `SavingsWaterfall`, `ScenarioComparison` (filtering & sorting), `AlternativeModels` (deduplicated top 3 with task-specific quality tiers), `CalculationDetails` (*How we calculated this* traces), `PricingSources`, `RecommendationRisks`, isolated `CommitmentSimulation`, `ShareCardPreview`, and corrupted `sessionStorage` recovery.
 - Added `REPORTING.md`, updated `TESTS.md` and `README.md`, and added unit, component, and Playwright E2E tests (`report-selectors.test.ts`, `report-export.test.ts`, `reports.test.tsx`, `report-dashboard.spec.ts`).
+
+### 2026-12-19 — Phase 5 Database Persistence, Lead Capture, Mailjet & Security
+- Installed `pg` and `@types/pg`; added `supabase/migrations/001_initial_schema.sql` (7 RLS-protected tables: `reports`, `leads`, `email_deliveries`, `daily_ai_usage`, `ai_usage_reservations`, `rate_limits`, `product_events`).
+- Implemented lazy, bounded, TLS-verified `node-postgres` pool and parameterized repositories in `src/lib/db/`.
+- Implemented `POST /api/reports` (authoritative server-side recalculation, strict allowlist sanitization, neutral labels, idempotency), public `/reports/[id]` SSR page with real 404 handling, and 1200×630 dynamic Open Graph image (`src/app/reports/[id]/opengraph-image.tsx`).
+- Implemented `POST /api/leads`, savings-dependent `LeadCaptureCard` (`>$1,000` Meterline consultation request, `$50–$1,000` save report, `<$50` price-alert interest with explicit consent), and Mailjet Send API v3.1 HTTPS client (`src/lib/email/`).
+- Implemented persistent global $5/UTC-day AI budget enforcement (`src/lib/ai/budget.ts`) using atomic PostgreSQL row-level locking (`SELECT ... FOR UPDATE`), conservative upper-bound micro-USD reservations, fail-closed checks on `POST /api/intake`, and HMAC-SHA256 persistent rate limiting.
+- Created `DATABASE.md`, `SECURITY.md`, `DEPLOYMENT.md`, and `ARCHITECTURE.md`; updated `.env.example`, `README.md`, and `TESTS.md`; added `phase5-security.test.ts` and `phase5-email-leads.test.ts`.

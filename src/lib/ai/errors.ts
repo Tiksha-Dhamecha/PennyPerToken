@@ -10,7 +10,9 @@ export type AiIntakeErrorCode =
   | "PROVIDER_QUOTA_EXCEEDED"
   | "PROVIDER_UNAVAILABLE"
   | "INVALID_STRUCTURED_RESPONSE"
-  | "INSUFFICIENT_INPUT";
+  | "INSUFFICIENT_INPUT"
+  | "BUDGET_EXCEEDED"
+  | "BUDGET_UNAVAILABLE";
 
 export class AiIntakeError extends Error {
   readonly code: AiIntakeErrorCode;
@@ -33,11 +35,13 @@ export function mapAiErrorToHttpStatus(code: AiIntakeErrorCode): number {
     case "INPUT_TOO_LONG":
       return 413;
     case "RATE_LIMIT_EXCEEDED":
+    case "BUDGET_EXCEEDED":
       return 429;
     case "PROVIDER_TIMEOUT":
       return 504;
     case "AI_DISABLED":
     case "MISSING_API_KEY":
+    case "BUDGET_UNAVAILABLE":
     case "PROVIDER_AUTH_FAILED":
     case "PROVIDER_QUOTA_EXCEEDED":
     case "PROVIDER_UNAVAILABLE":

@@ -3,6 +3,8 @@ import type { CostEngineWorkloadInput, MultiWorkloadCostReport } from "@/types";
 const DRAFT_STORAGE_KEY = "pennypertoken:calculator-draft:v1";
 const REPORT_STORAGE_KEY = "pennypertoken:latest-report:v1";
 const INTAKE_TRANSFER_KEY = "pennypertoken:intake-transfer:v1";
+const FRESH_SESSION_KEY = "pennypertoken:fresh-calculator:v1";
+export const FRESH_CALCULATOR_EVENT = "pennypertoken:fresh-calculator";
 
 export interface StoredCalculatorDraft {
   version: 1;
@@ -144,6 +146,34 @@ export function clearLatestReport(): void {
     window.sessionStorage.removeItem(REPORT_STORAGE_KEY);
   } catch {
     // Ignore storage access errors
+  }
+}
+
+/**
+ * Signals that the user explicitly requested a brand-new blank calculation.
+ * Works even when Next.js client router retains a mounted CalculatorShell.
+ */
+export function markFreshCalculatorRequested(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(FRESH_SESSION_KEY, "1");
+    window.dispatchEvent(new CustomEvent(FRESH_CALCULATOR_EVENT));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function consumeFreshCalculatorRequest(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const val = window.sessionStorage.getItem(FRESH_SESSION_KEY);
+    if (val === "1") {
+      window.sessionStorage.removeItem(FRESH_SESSION_KEY);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
   }
 }
 

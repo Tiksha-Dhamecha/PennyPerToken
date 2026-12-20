@@ -22,3 +22,5 @@ npm test
 12. `tests/unit/report-export.test.ts` — CSV RFC 4180 escaping & spreadsheet formula-injection neutralization, structured JSON export, filename sanitization, and non-sensitive 1200×630 share-card SVG rendering/scaling.
 13. `tests/components/reports.test.tsx` — Phase 4C dashboard component tests covering corrupted session recovery, expandable scenario comparison / calculation details / pricing sources accordions, and zero-savings frontier workloads.
 14. `tests/e2e/report-dashboard.spec.ts` — Playwright production-build E2E test verifying `/results` dashboard sections, explainability accordions, share card preview, and responsive mobile viewport (`390×844`) with zero horizontal overflow.
+15. `tests/unit/phase5-security.test.ts` — Strict UUID validation, public snapshot sanitization (stripping PII & forged totals), deterministic idempotency keys, HMAC IP hashing, and conservative $5/UTC-day AI budget math.
+16. `tests/unit/phase5-email-leads.test.ts` — Savings-dependent conversion tiers (`>$1,000`, `$50–$1,000`, `<$50`), HTML-escaped Mailjet email templates, missing credentials, provider acceptance, auth/quota failures, and ambiguous timeout handling.

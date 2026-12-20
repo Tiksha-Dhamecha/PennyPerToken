@@ -5,13 +5,13 @@ export default defineConfig({
   timeout: 30_000,
   retries: 0,
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://127.0.0.1:3100",
     channel: "chrome",
     headless: true,
   },
   webServer: {
-    command: "npm run start -- --port 3000 --hostname 127.0.0.1",
-    url: "http://127.0.0.1:3000",
+    command: "npm run start -- --port 3100 --hostname 127.0.0.1",
+    url: "http://127.0.0.1:3100",
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },

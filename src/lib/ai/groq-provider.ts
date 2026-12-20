@@ -13,6 +13,16 @@ interface GroqChatCompletionResponse {
       content?: string | null;
     };
   }[];
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
+export interface ProviderTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
 }
 
 /**
@@ -25,6 +35,7 @@ export class GroqExtractionProvider implements AiExtractionProvider {
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly maxWorkloads: number;
+  lastUsage: ProviderTokenUsage | null = null;
 
   constructor(config: AiIntakeConfig) {
     if (!config.groqApiKey) {
@@ -90,6 +101,21 @@ export class GroqExtractionProvider implements AiExtractionProvider {
       }
 
       const json = (await response.json()) as GroqChatCompletionResponse;
+      if (
+        json.usage &&
+        typeof json.usage.prompt_tokens === "number" &&
+        typeof json.usage.completion_tokens === "number" &&
+        Number.isFinite(json.usage.prompt_tokens) &&
+        Number.isFinite(json.usage.completion_tokens)
+      ) {
+        this.lastUsage = {
+          inputTokens: Math.max(0, Math.round(json.usage.prompt_tokens)),
+          outputTokens: Math.max(0, Math.round(json.usage.completion_tokens)),
+        };
+      } else {
+        this.lastUsage = null;
+      }
+
       const content = json.choices?.[0]?.message?.content;
       if (typeof content !== "string" || !content.trim()) {
         throw new AiIntakeError(

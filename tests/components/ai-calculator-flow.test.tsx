@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: pushMock,
   }),
+  usePathname: () => "/calculator",
 }));
 
 const MOCK_EXTRACTION_WITH_INFERRED: IntakeExtractionResponse = {

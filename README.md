@@ -35,7 +35,9 @@ PennyPerToken is a deterministic LLM FinOps calculator and cost-optimization eng
 - **Framework:** Next.js 16 (App Router, Turbopack)
 - **Language:** TypeScript (strict mode)
 - **UI & Styling:** React 19, Tailwind CSS v4, shadcn/ui, Lucide React
-- **Testing:** Vitest, Testing Library (`@testing-library/react`, `@testing-library/jest-dom`), jsdom
+- **Database:** Supabase PostgreSQL via `node-postgres` (`pg`), SQL migrations (`supabase/migrations/`)
+- **Email & AI:** Mailjet Send API v3.1 (HTTPS), Groq API (`openai/gpt-oss-20b`, strict JSON Schema)
+- **Testing:** Vitest, Testing Library (`@testing-library/react`, `@testing-library/jest-dom`), jsdom, Playwright (production-build browser E2E)
 - **CI & Hosting:** GitHub Actions (`.github/workflows/ci.yml`), Render (standard Node.js runtime)
 
 ---
@@ -43,6 +45,7 @@ PennyPerToken is a deterministic LLM FinOps calculator and cost-optimization eng
 ## Requirements & Local Setup
 
 - **Node.js:** `24.x` (see `.nvmrc`)
+- **Environment variables:** Copy `.env.example` to `.env.local` and configure `APP_BASE_URL`, `DATABASE_URL` (+ `DATABASE_CA_CERT` for Supabase TLS verification), `RATE_LIMIT_SECRET`, `GROQ_API_KEY`, and Mailjet credentials as needed. The app builds and runs calculations in manual mode without live DB, AI, or email credentials.
 
 ```bash
 npm ci
@@ -58,8 +61,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ```bash
 npm run typecheck   # TypeScript compiler check (tsc --noEmit)
 npm run lint        # ESLint check
-npm test            # Vitest unit & component suite (13 files, 134 tests)
-npm run test:e2e    # Playwright production-build browser E2E suite
+npm test            # Vitest unit & component suite (17 files, 154 tests)
+npm run test:e2e    # Playwright production-build browser E2E suite (4 tests on port 3100)
 npm run build       # Production Next.js build
 npm start           # Start production server (binds to PORT or 3000)
 ```
@@ -74,7 +77,11 @@ npm start           # Start production server (binds to PORT or 3000)
 | `/calculator` | Interactive multi-workload calculator with provider/model selectors, quality gates, percentage sliders, advanced settings, and `localStorage` draft persistence. |
 | `/results` | Phase 4C financial dashboard backed by `sessionStorage` with waterfall breakdown, scenario comparison, top 3 alternative models, calculation traces, official pricing sources, JSON/CSV exports, and shareable 1200×630 PNG card. |
 | `/methodology` | Authoritative pricing table across all 19 verified models and 6 providers, task-quality methodology, engine rules, and official source links. |
-| `/reports/[id]` | Dynamic report route shell (database persistence arrives in Phase 5). |
+| `/reports/[id]` | Public, immutable SSR report snapshot loaded from PostgreSQL with real `404` handling and zero PII exposure. |
+| `/reports/[id]/opengraph-image` | Server-generated `1200×630` dynamic Open Graph preview image (Node.js / Render compatible). |
+| `POST /api/reports` | Server-side recalculation, allowlist sanitization (neutral workload labels), idempotency, and PostgreSQL persistence. |
+| `POST /api/leads` | Validated lead capture (`consultation_request`, `save_report`, `price_alert`), duplicate protection, and Mailjet transactional email delivery. |
+| `POST /api/intake` | Server-side Groq AI extraction endpoint with persistent `$5.00/UTC-day` budget enforcement, strict JSON Schema validation, and `allowedProviders` preservation. |
 
 ---
 
@@ -82,34 +89,49 @@ npm start           # Start production server (binds to PORT or 3000)
 
 ```text
 src/
-  app/                    # Next.js App Router pages, layout, global styles, icon
+  app/                    # Next.js App Router pages, layout, global styles, icon, /api/intake route
   components/
     brand/                # Original PennyPerToken SVG brand mark
     features/
-      calculator/         # Interactive workload editor, selectors, sliders, summary
+      calculator/         # Interactive workload editor, AI intake panel, selectors, sliders, summary
       landing/            # Hero, live engine preview, provider strip, FAQ
-      reports/            # Results summary, comparison charts, workload cards
+      reports/            # Header, summary, waterfall, before/after comparison, scenario matrix, traces, share card
     layout/               # SiteHeader, SiteFooter
     ui/                   # Reusable UI primitives
   lib/
-    calculator/           # Presets, localStorage draft & sessionStorage report helpers
+    ai/                   # Groq provider, strict JSON schema, $5/UTC-day budget, normalization & provenance
+    calculator/           # Presets, localStorage draft, sessionStorage report & fresh-reset signals
     cost-engine/          # Deterministic FinOps engine (baseline, caching, batch, off-peak, routing, aggregation)
+    db/                   # Lazy bounded pg pool, TLS error handling, parameterized repositories
+    email/                # Provider-independent email interface, Mailjet Send API v3.1 client & templates
+    leads/                # Shared savings-tier classification & server-side lead intent validation
     models/               # Versioned 6-provider catalogue, pricing resolver, quality tiers
+    reports/              # Calculation identity, public sanitizer, selectors, exports, 1200×630 share card
+    security/             # Canonical APP_BASE_URL, HMAC-SHA256 persistent & fallback rate limiting
     utils/                # Formatting and className utilities
-  types/                  # Strongly typed domain, pricing, workload, and report contracts
+  types/                  # Strongly typed domain, pricing, workload, AI-intake, and report contracts
+supabase/
+  migrations/             # Numbered SQL schema migrations (RLS enabled)
 tests/
-  components/             # Header/footer, calculator, and results integration tests
-  unit/                   # Catalogue, pricing, quality-tier, formatting, and cost-engine tests
+  components/             # Header/footer, calculator, AI intake flow, and results dashboard tests
+  e2e/                    # Playwright production-build browser E2E tests
+  unit/                   # Catalogue, pricing, quality-tier, cost-engine, AI intake, selector, and export tests
 ```
 
 ---
 
 ## Documentation Index
 
+- [DATABASE.md](DATABASE.md) — Supabase PostgreSQL schema, migrations, and RLS security.
+- [SECURITY.md](SECURITY.md) — Public/private data boundary, persistent $5/day AI budget, and HMAC rate limiting.
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Render deployment, environment variables, and Mailjet sender setup.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — End-to-end system architecture and key design decisions.
 - [PRICING_SOURCES.md](PRICING_SOURCES.md) — Official provider pricing tables, verification dates, effective versions, and unverified fields.
 - [MODEL_TIERS.md](MODEL_TIERS.md) — Task-specific quality classification matrix, eligibility rules, and trade-offs.
 - [COST_ENGINE.md](COST_ENGINE.md) — Accounting formulas, invariants, verified capacities, and worked numerical examples.
-- [TESTS.md](TESTS.md) — Overview of unit and component test suites.
+- [AI_INTAKE.md](AI_INTAKE.md) — Groq extraction architecture, prompt security, provenance, and environment configuration.
+- [REPORTING.md](REPORTING.md) — Phase 4C financial dashboard, selectors, exports, and share-card design.
+- [TESTS.md](TESTS.md) — Overview of unit, component, and Playwright E2E test suites.
 - [BUILD_LOG.md](BUILD_LOG.md) — Chronological record of completed development activity.
 
 ---

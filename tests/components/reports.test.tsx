@@ -139,6 +139,8 @@ describe("Phase 4C Results Dashboard Components", () => {
 
     render(<ResultsShell />);
     expect(screen.getByText("Strict Frontier Job")).toBeInTheDocument();
-    expect(screen.getByText(/No additional savings/i)).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/No additional savings/i).length
+    ).toBeGreaterThanOrEqual(1);
   });
 });

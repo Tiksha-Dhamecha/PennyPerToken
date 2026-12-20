@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Plus, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { PageContainer } from "@/components/ui/page-container";
 import {
@@ -17,7 +17,9 @@ import {
 } from "@/lib/calculator/presets";
 import {
   clearCalculatorDraft,
+  consumeFreshCalculatorRequest,
   consumeIntakeTransfer,
+  FRESH_CALCULATOR_EVENT,
   loadCalculatorDraft,
   saveCalculatorDraft,
   saveLatestReport,
@@ -53,6 +55,7 @@ function isDefaultBlankState(list: readonly CostEngineWorkloadInput[]): boolean 
  */
 export function CalculatorShell() {
   const router = useRouter();
+  const pathname = usePathname();
   const idCounterRef = useRef(2);
   const extractInFlightRef = useRef(false);
   const [isPending, startTransition] = useTransition();
@@ -210,9 +213,53 @@ export function CalculatorShell() {
     [applyExtractedDrafts]
   );
 
+  const resetToFactoryDefaults = useCallback(() => {
+    idCounterRef.current = 2;
+    clearCalculatorDraft();
+    setWorkloads([createBlankWorkload("1")]);
+    setIntakeText("");
+    setExtractionDrafts({});
+    setPendingExtracted(null);
+    setExtractionError(null);
+    setExtractionSuccessMessage(null);
+    setGlobalError(null);
+    setWorkloadErrors({});
+    setConfirmReset(false);
+    setDraftStatus("Started a new blank calculation.");
+  }, []);
+
+  // Listen for explicit "New calculation" signals even if Next.js retains this component tree
+  useEffect(() => {
+    const handleFreshSignal = () => {
+      if (consumeFreshCalculatorRequest()) {
+        resetToFactoryDefaults();
+      }
+    };
+    window.addEventListener(FRESH_CALCULATOR_EVENT, handleFreshSignal);
+    return () => {
+      window.removeEventListener(FRESH_CALCULATOR_EVENT, handleFreshSignal);
+    };
+  }, [resetToFactoryDefaults]);
+
+  // Also check fresh-session signal whenever /calculator becomes active
+  useEffect(() => {
+    if (pathname === "/calculator" && consumeFreshCalculatorRequest()) {
+      const timer = window.setTimeout(() => {
+        resetToFactoryDefaults();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [pathname, resetToFactoryDefaults]);
+
   // Hydrate draft & transferred hero intake asynchronously on client mount
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (consumeFreshCalculatorRequest()) {
+        resetToFactoryDefaults();
+        setHydrated(true);
+        return;
+      }
+
       const transferred = consumeIntakeTransfer();
       const draft = loadCalculatorDraft();
 
@@ -239,7 +286,7 @@ export function CalculatorShell() {
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [runExtraction]);
+  }, [runExtraction, resetToFactoryDefaults]);
 
   // Auto-save draft after hydration
   useEffect(() => {
