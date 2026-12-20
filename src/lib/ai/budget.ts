@@ -47,8 +47,8 @@ export function getEffectiveDailyBudgetMicroUsd(): number {
   }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    // Fail safely to $0 if explicitly misconfigured negative/NaN? Clamp safely to hard cap if unparseable
-    return HARD_MAX_DAILY_BUDGET_MICRO_USD;
+    // Fail closed to $0 when explicitly set to 0, negative, or invalid
+    return 0;
   }
   const clampedUsd = Math.min(HARD_MAX_DAILY_BUDGET_USD, parsed);
   return Math.floor(clampedUsd * MICRO_USD_PER_USD);

@@ -57,3 +57,14 @@ This log records only actual completed development activity and verification run
 - Implemented `POST /api/leads`, savings-dependent `LeadCaptureCard` (`>$1,000` Meterline consultation request, `$50–$1,000` save report, `<$50` price-alert interest with explicit consent), and Mailjet Send API v3.1 HTTPS client (`src/lib/email/`).
 - Implemented persistent global $5/UTC-day AI budget enforcement (`src/lib/ai/budget.ts`) using atomic PostgreSQL row-level locking (`SELECT ... FOR UPDATE`), conservative upper-bound micro-USD reservations, fail-closed checks on `POST /api/intake`, and HMAC-SHA256 persistent rate limiting.
 - Created `DATABASE.md`, `SECURITY.md`, `DEPLOYMENT.md`, and `ARCHITECTURE.md`; updated `.env.example`, `README.md`, and `TESTS.md`; added `phase5-security.test.ts` and `phase5-email-leads.test.ts`.
+
+### 2026-12-20 — Production OG Metadata & Privacy FAQ Corrections
+- Diagnosed and fixed `og:image` / `twitter:image` falling back to `http://localhost:10000` on Render by adding runtime `metadataBase` in `src/app/layout.tsx`, `buildPublicReportOgImageUrl()` in `src/lib/security/app-url.ts`, and explicit absolute `openGraph.images` / `twitter.images` in `src/app/reports/[id]/page.tsx`.
+- Removed duplicate `| PennyPerToken` suffix from `reports/[id]` page titles (handled by root layout's `title.template`).
+- Updated the landing page Privacy FAQ (`src/components/features/landing/faq-section.tsx`) and `src/components/features/reports/report-header.tsx` to accurately reflect Phase 5 PostgreSQL persistence, Groq extraction, Mailjet transactional email, private lead storage, and explicit price-alert consent.
+- Added `tests/unit/report-metadata.test.tsx`.
+
+### 2026-12-20 — Final Security & Abuse-Protection Audit
+- Audited daily AI budget enforcement, persistent HMAC rate limiting, public snapshot sanitization, lead/email safety, parameterized SQL queries, TLS verification (`rejectUnauthorized: true`), `NEXT_PUBLIC_*` exposure, and Git secret tracking (`git ls-files` confirmed only `.env.example` is tracked).
+- **Fixed defect:** `getEffectiveDailyBudgetMicroUsd()` in `src/lib/ai/budget.ts` previously returned `$5.00` when `AI_DAILY_BUDGET_USD` was `0`, negative, or non-numeric; updated to fail closed to `0` micro-USD.
+- Added fail-closed regression assertions to `tests/unit/phase5-security.test.ts` and updated `SECURITY.md` and `TESTS.md`.

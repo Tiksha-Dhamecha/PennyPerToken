@@ -11,7 +11,7 @@ const FAQS = [
   },
   {
     q: "Is my data stored?",
-    a: "In this release, unfinished calculator drafts are saved locally in your browser's localStorage and temporary results in sessionStorage. No workload data is sent to a remote database.",
+    a: "Unfinished calculator drafts stay in your browser's localStorage and active results state uses sessionStorage. When a calculation completes, a sanitized report snapshot (using neutral labels like Workload 1, without private workload names or raw descriptions) is saved in PostgreSQL so shareable public links work for anyone with the URL. Natural-language descriptions submitted for AI extraction are sent to Groq for structured parsing. Email and optional contact details are stored privately only when you submit a lead form, transactional emails are processed via Mailjet, and price-alert interest requires explicit consent (automated price-change alerts are not currently active).",
   },
   {
     q: "Do I need an API key?",

@@ -37,7 +37,7 @@ export function ReportHeader({
           <p className="text-xs text-text-secondary">
             {count} {count === 1 ? "workload" : "workloads"} analyzed
             {generatedLabel ? ` · Generated ${generatedLabel}` : ""} &middot;
-            Stored temporarily in your browser session.
+            Active state held in browser session; shareable links use a sanitized snapshot.
           </p>
         </div>
 

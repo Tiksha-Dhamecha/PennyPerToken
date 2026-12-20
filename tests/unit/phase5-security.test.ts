@@ -114,6 +114,14 @@ describe("Phase 5D daily AI budget enforcement math", () => {
 
       process.env.AI_DAILY_BUDGET_USD = "2.50";
       expect(getEffectiveDailyBudgetMicroUsd()).toBe(2_500_000);
+
+      // Zero, negative, or invalid values must fail closed to $0 (never reopen $5 cap)
+      process.env.AI_DAILY_BUDGET_USD = "0";
+      expect(getEffectiveDailyBudgetMicroUsd()).toBe(0);
+      process.env.AI_DAILY_BUDGET_USD = "-10";
+      expect(getEffectiveDailyBudgetMicroUsd()).toBe(0);
+      process.env.AI_DAILY_BUDGET_USD = "not-a-number";
+      expect(getEffectiveDailyBudgetMicroUsd()).toBe(0);
     } finally {
       if (prev === undefined) delete process.env.AI_DAILY_BUDGET_USD;
       else process.env.AI_DAILY_BUDGET_USD = prev;

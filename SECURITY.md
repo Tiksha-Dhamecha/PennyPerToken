@@ -11,7 +11,7 @@
 
 Implemented in `src/lib/ai/budget.ts`, `src/lib/db/repositories/ai-usage.ts`, and `src/app/api/intake/route.ts`:
 
-1. **Hard cap:** `$5.00 USD` (`5,000,000` micro-USD) per UTC day. `AI_DAILY_BUDGET_USD` may lower the cap, never raise it above `$5.00`.
+1. **Hard cap:** `$5.00 USD` (`5,000,000` micro-USD) per UTC day. `AI_DAILY_BUDGET_USD` may lower the cap, never raise it above `$5.00`. Setting `0`, negative, or non-numeric values fails closed to `$0` (blocking AI calls).
 2. **Conservative upper-bound reservation:** Before calling Groq, we compute worst-case cost using UTF-8 byte length (1 byte ≈ 1 token ceiling, never optimistic `chars/4`), JSON schema byte length, safety framing margin, and `max_tokens * 1.25` (for potential reasoning tokens) using independently versioned internal rates in `INTERNAL_AI_MODEL_PRICING`.
 3. **Atomic reservation:** `reserveDailyAiBudget` runs inside a PostgreSQL transaction using `SELECT ... FOR UPDATE` on `daily_ai_usage(budget_day_utc)`. Concurrent requests cannot race past the cap.
 4. **Conservative reconciliation:** If Groq returns verified `usage`, the reservation reconciles to actual cost. If usage is missing or the request times out ambiguously, `retainAiBudgetReservation` keeps the conservative charge committed.

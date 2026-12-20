@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import { getAppBaseUrl } from "@/lib/security/app-url";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -15,14 +16,17 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: "PennyPerToken — Every token counts.",
-    template: "%s | PennyPerToken",
-  },
-  description:
-    "Deterministic LLM FinOps calculator. Analyze token economics, prompt caching, batching, request routing, and model substitutions across six AI providers.",
-};
+export function generateMetadata(): Metadata {
+  return {
+    metadataBase: new URL(getAppBaseUrl()),
+    title: {
+      default: "PennyPerToken — Every token counts.",
+      template: "%s | PennyPerToken",
+    },
+    description:
+      "Deterministic LLM FinOps calculator. Analyze token economics, prompt caching, batching, request routing, and model substitutions across six AI providers.",
+  };
+}
 
 export default function RootLayout({
   children,

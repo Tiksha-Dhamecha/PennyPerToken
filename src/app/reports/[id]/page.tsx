@@ -13,7 +13,10 @@ import {
   recordProductEvent,
 } from "@/lib/db";
 import { isValidUuid } from "@/lib/reports/public-snapshot";
-import { buildPublicReportUrl } from "@/lib/security/app-url";
+import {
+  buildPublicReportOgImageUrl,
+  buildPublicReportUrl,
+} from "@/lib/security/app-url";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils/format";
 
@@ -27,7 +30,7 @@ export async function generateMetadata({
   const { id } = await params;
   if (!isValidUuid(id) || !isDatabaseConfigured()) {
     return {
-      title: "Public Report | PennyPerToken",
+      title: "Public Report",
       description: "Deterministic LLM cost optimization report.",
     };
   }
@@ -36,7 +39,7 @@ export async function generateMetadata({
     const record = await findPublicReportById(id);
     if (!record) {
       return {
-        title: "Report Not Found | PennyPerToken",
+        title: "Report Not Found",
         description: "The requested cost optimization report does not exist.",
       };
     }
@@ -49,35 +52,48 @@ export async function generateMetadata({
       record.savingsPercent !== null
         ? `${Math.max(0, record.savingsPercent).toFixed(1)}%`
         : null;
+    // Root layout template appends " | PennyPerToken" automatically
     const title = annual
-      ? `Est. ${annual}/yr LLM Savings | PennyPerToken`
-      : `LLM Cost Report (${record.pricingSnapshotDate}) | PennyPerToken`;
+      ? `Est. ${annual}/yr LLM Savings`
+      : `LLM Cost Report (${record.pricingSnapshotDate})`;
     const description =
       annual && pct
         ? `Estimated ${pct} LLM cost reduction (${annual}/yr) based on official provider pricing snapshot ${record.pricingSnapshotDate}.`
         : `Deterministic LLM cost optimization snapshot from ${record.pricingSnapshotDate}.`;
     const canonicalUrl = buildPublicReportUrl(record.id);
+    const ogImageUrl = buildPublicReportOgImageUrl(record.id);
+    const ogTitle = `${title} | PennyPerToken`;
 
     return {
       title,
       description,
       alternates: { canonical: canonicalUrl },
       openGraph: {
-        title,
+        title: ogTitle,
         description,
         url: canonicalUrl,
         siteName: "PennyPerToken",
         type: "website",
+        images: [
+          {
+            url: ogImageUrl,
+            width: 1200,
+            height: 630,
+            type: "image/png",
+            alt: "PennyPerToken — Estimated LLM Cost Savings",
+          },
+        ],
       },
       twitter: {
         card: "summary_large_image",
-        title,
+        title: ogTitle,
         description,
+        images: [ogImageUrl],
       },
     };
   } catch {
     return {
-      title: "Report Unavailable | PennyPerToken",
+      title: "Report Unavailable",
       description: "Temporarily unable to load report snapshot.",
     };
   }

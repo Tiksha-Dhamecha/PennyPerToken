@@ -22,3 +22,7 @@ export function getAppBaseUrl(): string {
 export function buildPublicReportUrl(reportId: string): string {
   return `${getAppBaseUrl()}/reports/${encodeURIComponent(reportId)}`;
 }
+
+export function buildPublicReportOgImageUrl(reportId: string): string {
+  return `${getAppBaseUrl()}/reports/${encodeURIComponent(reportId)}/opengraph-image`;
+}

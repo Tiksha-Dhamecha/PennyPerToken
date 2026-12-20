@@ -23,4 +23,10 @@ npm test
 13. `tests/components/reports.test.tsx` — Phase 4C dashboard component tests covering corrupted session recovery, expandable scenario comparison / calculation details / pricing sources accordions, and zero-savings frontier workloads.
 14. `tests/e2e/report-dashboard.spec.ts` — Playwright production-build E2E test verifying `/results` dashboard sections, explainability accordions, share card preview, and responsive mobile viewport (`390×844`) with zero horizontal overflow.
 15. `tests/unit/phase5-security.test.ts` — Strict UUID validation, public snapshot sanitization (stripping PII & forged totals), deterministic idempotency keys, HMAC IP hashing, and conservative $5/UTC-day AI budget math.
-16. `tests/unit/phase5-email-leads.test.ts` — Savings-dependent conversion tiers (`>$1,000`, `$50–$1,000`, `<$50`), HTML-escaped Mailjet email templates, missing credentials, provider acceptance, auth/quota failures, and ambiguous timeout handling.
+16. `tests/unit/phase5-email-leads.test.ts` — Savings-dependent conversion tiers (`>$1,000`, `$50–$1,000`, `<$50`), server-side lead intent validation, HTML-escaped Mailjet email templates, missing credentials, provider acceptance, auth/quota failures, ambiguous timeout handling, and timezone-independent `DATE` formatting.
+17. `tests/unit/calculation-identity.test.ts` — Canonical calculation identity idempotency and collision separation.
+18. `tests/components/cross-calculation-isolation.test.tsx` — Same-tree high→low calculation isolation, delayed stale response rejection, React `<StrictMode>` HTTP `201` handling, and **Retry save** recovery.
+19. `tests/unit/report-metadata.test.tsx` — Production HTTPS OG/Twitter image URLs, localhost dev fallback, and accurate Phase 5 Privacy FAQ disclosures.
+20. `tests/e2e/cross-calculation.spec.ts` & `tests/e2e/new-calculation-reset.spec.ts` — Playwright production-build E2E tests verifying 5 consecutive `High → Low → Medium → High → Low` calculations and 8-step **New calculation** factory-default reset.
+
+> **Verification scope:** All automated Vitest and Playwright tests use mocked AI/email/API calls (zero real credits or emails). Live Supabase TLS connectivity, Mailjet authentication, and Render deployment checks were performed separately during live verification phases.
