@@ -3,7 +3,7 @@
 > **Verification Date:** December 15, 2026  
 > **Unit:** All monetary rates are in **USD per 1,000,000 tokens** (`per_1m_tokens`) unless explicitly noted otherwise (e.g., hourly cache storage).  
 > **Policy:** Unknown or unverified prices are represented as `null` in code and marked **Unverified** below—never silently coerced to `0`.
-
+> Published provider documentation may change independently of the application's versioned pricing catalogue. Newly identified prices or billing rules require a separate catalogue update, validation, and regression testing before being applied.
 ---
 
 ## 1. OpenAI
@@ -28,7 +28,7 @@
 | Model | Batch Input | Batch Output | Batch Cache Read | Batch 30m Write | Batch 12h Write |
 |---|---:|---:|---:|---:|---:|
 | GPT-6.3 Astra (≤272k input) | $4.00 | $20.00 | $0.20 | $5.00 | $10.00 |
-| GPT-6.3 Astra (>272k input) | $8.00 | $30.00 | $0.40 | Unverified (`null`) | Unverified (`null`) |
+| GPT-6.3 Astra (>272k input) | $8.00 | $30.00 | $0.40 | $10.00 | $20.00 |
 | GPT-6.2 Sol | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 |
 | GPT-6.1 Terra | $0.50 | $2.50 | $0.025 | $0.625 | $1.25 |
 | GPT-6 Luna | $0.05 | $0.25 | $0.005 | $0.0625 | $0.125 |
@@ -36,7 +36,7 @@
 - **Long-Context Threshold (GPT-6 Family):** Crossing `272,000` input tokens (`272,001–1,050,000`, `inclusive_upper_bound`) scales the entire request across OpenAI GPT-6 models (`2x` input/cache-read/cache-write, `1.5x` output). For `gpt-6.3-astra`: `$16.00` input / `$60.00` output / `$0.80` cache read / `$20.00` 30m write / `$40.00` 12h write (batch `$8.00` input / `$30.00` output / `$0.40` cache read). For `gpt-6.2-sol`: `$4.00/$15.00`; `gpt-6.1-terra`: `$2.00/$7.50`; `gpt-6-luna`: `$0.20/$0.75`. `>272k` batch cache-write rates remain unverified (`null`).
 - **Caching Rules:** Automatic prefix caching; minimum 1,024 tokens (excluding hidden OpenAI system tokens), aligned in 128-token blocks. Cache-write rates are **replacement rates**, not surcharges on top of standard input.
 - **Off-Peak Pricing:** Unsupported.
-
+**December 21, 2026 review note:** The official pricing page currently publishes long-context batch cache-write rates.The application's December 15 pricing snapshot retains its conservative null values for these rates. Incorporating the published values requires a separately versioned catalogue update and regression testing.
 ---
 
 ## 2. Anthropic
@@ -68,7 +68,7 @@
 - **Caching Minimum:** Current-generation Claude 5.2/5.5 models require a **512-token** minimum cacheable prefix (tool definitions, system prompt, and preceding messages up to `cache_control`).
 - **Batch + Cache Rule:** Anthropic documents that Message Batches (50% off standard prices) combine with Prompt Caching. Combined cache read/write batch rates above are arithmetically derived using this documented 50% rule.
 - **Off-Peak Pricing:** Unsupported.
-
+- **Caching Rules:** The minimum eligible prefix is 1,024 tokens, excluding hidden system tokens. PennyPerToken uses conservative 128-token alignment as an estimation assumption. Actual cache boundaries depend on the model and request configuration.Cache-write rates are replacement rates, not additional  charges on top of ordinary input pricing.
 ---
 
 ## 3. Google Gemini (Developer API)
@@ -171,3 +171,7 @@
 2. **Error Handling:** Missing, invalid, or overlapping pricing versions return a typed `PricingResolutionError` (`UNKNOWN_MODEL`, `NO_APPLICABLE_PRICING`, `OVERLAPPING_PRICING_VERSIONS`, `INVALID_REPORT_DATE`, `INVALID_TOKEN_COUNT`).
 3. **Unknown vs. Zero:** Only verified zero-cost items (e.g., OpenAI/Anthropic/Gemini 4/DeepSeek cache storage) are stored as `0`. Unverified rates remain `null`.
 4. **Future Accounting Rules:** All 15 FinOps accounting rules for Phase 3 (mutually exclusive token partitioning, replacement cache-write pricing, separate Meterline 20% committed-use discount, etc.) are documented in `src/lib/cost-engine/index.ts`.
+
+5. **Estimated vs. Actual Billing:** Calculations are estimates based on user-provided workload volumes, average token counts, documented pricing, and modeled optimization assumptions.Actual invoices may differ because of tokenization, reasoning tokens, cache availability, model-specific cache boundaries,regional prices, tool usage, retries, and contractual discounts.
+
+6. **Pricing Updates:** The catalogue is maintained manually. Provider pricing changes require verification and a new catalogue version before being used in calculations.
