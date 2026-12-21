@@ -1,5 +1,14 @@
-1. D.S., independent developer
+Research Methodology & Limitations
+I contacted three potential users who work with LLM APIs to understand their spending habits, cost-related challenges and expectations from a tool like PennyPerToken.
 
+One participant provided genuine responses based on their personal experience. The other two participants used AI to generate their answers rather than sharing their experiences directly.
+
+I have retained all three response sets for preliminary customer discovery, but I distinguish the genuine interview from the two AI-assisted responses. The latter are treated as potential customer insights rather than independently validated experiences or quotations.
+
+Further direct interviews are needed to validate these findings.
+
+1. D.S., independent developer
+- Research status: Genuine interview — participant's personal experiences.
 Spend: about $35–50 a month, OpenAI and Anthropic
 Call: 10–15 minutes
 
@@ -14,7 +23,7 @@ Most surprising: I thought he'd ask about cheaper models. He barely did. What wo
 What it changed: His "which project costs me money" problem is basically the per-line breakdown, so I kept that front and center on the results page. Spend alerts came up too, but that's a different product, so it went on my later list.
 
 2. A.S., student researcher
-
+- Research status: AI-generated responses supplied by participant — not verified.
 Spend: about $120 a month, reimbursed by her lab. Gemini, Groq and OpenAI
 Call: 10–15 minutes
 
@@ -29,7 +38,7 @@ Most surprising: Saving money wasn't really her goal. She wanted the monthly pap
 What it changed: It made me care about the report being easy to forward: a shareable link and calculations anyone can follow. CSV or PDF export went on the later list. My tool only estimates costs, so it can't reconcile real invoices.
 
 3. S.S., final-year student
-
+- Research status: AI-generated responses supplied by participant — not verified.
 Spend: about $10–15 a month, OpenAI and Groq
 Call: 10–15 minutes
 
